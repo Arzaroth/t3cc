@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Imports write into T3 Code 0.1.11 to 0.1.15 databases (schema migrations
+  102, 117, 119, 130 and 133) without `--allow-unknown-schema`.
+- On T3 Code 0.1.9 and later, imported messages get the search text T3 Code
+  indexes, so a search finds a file name a message wrote as an escaped link
+  label.
+
 ## [0.4.1] - 2026-11-18
 
 ### Changed
