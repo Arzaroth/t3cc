@@ -5,7 +5,7 @@ import sqlite3
 import pytest
 
 from t3cc.errors import T3ccError
-from t3cc.t3 import db
+from t3cc.t3 import db, projections
 from t3cc.t3.events import EventWriter, ThreadEvent
 from t3cc.t3.repo import NewProject, T3Repository, Thread, imported_thread_id, pick_threads, provider_thread_id
 
@@ -124,6 +124,57 @@ def test_event_writer_appends_and_projects(world):
     assert tuple(metadata) == (rows[-1]["sequence"], 2)
     with pytest.raises(ValueError, match="no projection for thread.settled"):
         events.thread_events("s", [ThreadEvent("e4", "thread.settled", "t", {})])
+
+
+@pytest.mark.parametrize(
+    ("text", "readable"),
+    [
+        ("plain text", None),
+        ("[docs](https://example.com)", None),
+        (r"see [\_\_init\_\_.py](src/__init__.py)", "see __init__.py"),
+        (r"![a\*b](<img path.png> 'title')", "a*b"),
+        (r"[&#91;x&#93; \~ \& \\](a\(b\))", "[x] ~ & \\"),
+        (r"[\_ok](a(b)c) and [\_one](u) [\_two](v)", "_ok and _one _two"),
+        ("[\\_\nnope](u)", None),
+    ],
+)
+def test_readable_search_text(text, readable):
+    assert projections.readable_search_text(text) == readable
+
+
+def message_updated(message_id, text, streaming=False):
+    message = {
+        "id": message_id,
+        "threadId": "s",
+        "runId": None,
+        "nodeId": None,
+        "role": "assistant",
+        "text": text,
+        "streaming": streaming,
+        "createdAt": "t0",
+        "updatedAt": "t0",
+    }
+    return ThreadEvent(f"e-{message_id}", "message.updated", "t0", message)
+
+
+def test_message_search_text_where_the_schema_has_it(world):
+    con = world.db()
+    EventWriter(con).thread_events(
+        "s",
+        [
+            message_updated("m0", r"see [\_\_init\_\_.py](src/__init__.py)"),
+            message_updated("m1", "plain"),
+            message_updated("m2", r"[\_live](u)", streaming=True),
+        ],
+    )
+    columns = {r["name"] for r in con.execute("PRAGMA table_info(orchestration_v2_projection_messages)")}
+    if world.schema == "t3-0.1.5":
+        assert "search_text" not in columns
+        return
+    rows = con.execute("SELECT message_id, search_text FROM orchestration_v2_projection_messages ORDER BY 1")
+    assert [tuple(r) for r in rows] == [("m0", "see __init__.py"), ("m1", None), ("m2", None)]
+    search = "SELECT rowid FROM orchestration_v2_message_search WHERE orchestration_v2_message_search MATCH ?"
+    assert len(con.execute(search, ['"__init__.py"']).fetchall()) == 1
 
 
 def test_repo_projects_skip_deleted(world):
