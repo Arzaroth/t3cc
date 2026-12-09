@@ -8,7 +8,11 @@ import pytest
 from t3cc.claude.store import ClaudeStore
 from t3cc.paths import Paths
 
-SCHEMA = Path(__file__).parent / "fixtures" / "t3_schema.sql"
+FIXTURES = Path(__file__).parent / "fixtures"
+SCHEMAS = {
+    "t3-0.1.5": (FIXTURES / "t3_schema.sql", 72, "WaitingLinkRequestIndex"),
+    "t3-0.1.15": (FIXTURES / "t3_schema_0_1_15.sql", 133, "StripStoredToolOutputImageBytes"),
+}
 
 
 def user(text, ts="2026-09-01T10:00:00.000Z", **extra):
@@ -40,14 +44,18 @@ def bash(tool_id, command, output, ts="2026-09-01T10:00:02.000Z"):
 
 
 class World:
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, schema: str = "t3-0.1.5"):
         self.root = root
+        self.schema = schema
+        schema_file, migration_id, migration_name = SCHEMAS[schema]
         self.paths = Paths(claude_projects=root / "claude" / "projects", t3_home=root / "t3")
         self.connections = []
         self.paths.t3_db.parent.mkdir(parents=True)
         with sqlite3.connect(self.paths.t3_db) as con:
-            con.executescript(SCHEMA.read_text())
-            con.execute("INSERT INTO effect_sql_migrations (migration_id, name) VALUES (72, 'WaitingLinkRequestIndex')")
+            con.executescript(schema_file.read_text())
+            con.execute(
+                "INSERT INTO effect_sql_migrations (migration_id, name) VALUES (?, ?)", (migration_id, migration_name)
+            )
         con.close()
 
     def db(self):
@@ -165,8 +173,8 @@ class World:
         return thread_id
 
 
-@pytest.fixture
-def world(tmp_path):
-    world = World(tmp_path)
+@pytest.fixture(params=SCHEMAS)
+def world(request, tmp_path):
+    world = World(tmp_path, request.param)
     yield world
     world.close()

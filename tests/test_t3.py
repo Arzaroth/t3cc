@@ -52,8 +52,8 @@ def test_connect_read_only(world):
 def test_connect_schema_guard(world):
     db.connect(world.paths, write=True).close()
     with world.db() as con:
-        con.execute("INSERT INTO effect_sql_migrations (migration_id, name) VALUES (73, 'Future')")
-    with pytest.raises(T3ccError, match="schema version 73"):
+        con.execute("INSERT INTO effect_sql_migrations (migration_id, name) VALUES (1000, 'Future')")
+    with pytest.raises(T3ccError, match="schema version 1000"):
         db.connect(world.paths, write=True)
     db.connect(world.paths, write=True, allow_unknown_schema=True).close()
     db.connect(world.paths, write=False).close()
