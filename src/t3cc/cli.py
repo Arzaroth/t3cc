@@ -8,6 +8,8 @@ from contextlib import closing
 from pathlib import Path
 from typing import TextIO
 
+from resumove.errors import MoveError
+
 from t3cc import __version__, capabilities, exporter, importer, sync, timeutil
 from t3cc.claude import transcript as claude_transcript
 from t3cc.claude.store import ClaudeStore
@@ -375,6 +377,6 @@ def main(argv: Sequence[str] | None = None, paths: Paths | None = None, out: Tex
     args = build_parser().parse_args(argv)
     try:
         return args.func(args, paths or Paths.from_env(), out or sys.stdout)
-    except T3ccError as error:
+    except MoveError as error:
         print(f"t3cc: {error}", file=sys.stderr)
         return 1
