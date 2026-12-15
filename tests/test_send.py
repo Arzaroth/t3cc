@@ -229,7 +229,7 @@ def test_cli_send(env, server, monkeypatch, capsys):
     code, out = run_cli(env, "send", SID, "--env", "box", "--dry-run")
     assert code == 0 and out.startswith(f"would send {SID} to box: ") and out.endswith("payload: none\n")
     monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
-    code, out = run_cli(env, "send", SID, "--env", "box", "--archive", str(env.tmp / "moved"))
+    code, out = run_cli(env, "send", SID, "--env", "box", "--transport", "channel", "--archive", str(env.tmp / "moved"))
     assert code == 0
     assert f"sent {SID} to box over channel: thread import:claudeAgent:{SID} in {env.remote}" in out
     assert f"removed the local copy, archived to {env.tmp / 'moved' / SID}.tar.xz" in out
