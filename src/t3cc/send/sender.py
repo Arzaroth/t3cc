@@ -6,6 +6,9 @@ from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from resumove import gitstate
+from resumove.gitstate import GitState
+
 from t3cc import capabilities, procs, sync
 from t3cc.claude import transcript as claude_transcript
 from t3cc.claude.store import ClaudeStore
@@ -14,9 +17,8 @@ from t3cc.paths import Paths
 from t3cc.remote import catalog
 from t3cc.remote.rpc import Connection
 from t3cc.remote.shell import RemoteShell
-from t3cc.send import archive, gitstate, hooks, transport
+from t3cc.send import archive, hooks, transport
 from t3cc.send.archive import Manifest
-from t3cc.send.gitstate import GitState
 from t3cc.t3 import db
 from t3cc.t3.repo import T3Repository
 

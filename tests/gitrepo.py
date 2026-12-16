@@ -38,3 +38,16 @@ def isolated_git(tmp_path, monkeypatch):
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     return config
+
+
+WT = """#!/bin/sh
+root=$2; shift 3
+create=""; base=""
+while [ $# -gt 0 ]; do
+  case $1 in --create) create=1;; --base) base=$2; shift;; --no-cd|--yes) ;; *) branch=$1;; esac
+  shift
+done
+path="$(dirname "$root")/$(basename "$root").worktrees/$branch"
+if [ -n "$create" ]; then git -C "$root" worktree add -q -b "$branch" "$path" "$base"
+else git -C "$root" worktree add -q "$path" "$branch"; fi
+"""

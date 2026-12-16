@@ -6,14 +6,13 @@ import pytest
 
 from conftest import World, assistant, user
 from fake_t3 import FakeT3
-from gitrepo import commit, git, isolated_git, origin_and_clone  # noqa: F401
+from gitrepo import WT, commit, git, isolated_git, origin_and_clone  # noqa: F401
 from t3cc import cli
 from t3cc.errors import T3ccError
 from t3cc.send import sender
 from t3cc.send.sender import SendOptions
 from t3cc.t3.repo import T3Repository
 from test_catalog import profile, write_catalog
-from test_receive import WT
 
 pytestmark = pytest.mark.usefixtures("isolated_git")
 

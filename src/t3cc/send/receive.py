@@ -1,13 +1,13 @@
 import json
 import shutil
-import subprocess
-import tarfile
 import tempfile
-from collections.abc import Callable
 from contextlib import closing
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from resumove import checkout
+from resumove.checkout import Which
+from resumove.gitstate import GitState, normalize_origin, origin_url, remote_urls
 from resumove.transcript import relocate
 
 from t3cc import importer
@@ -17,11 +17,8 @@ from t3cc.errors import T3ccError
 from t3cc.paths import Paths
 from t3cc.send import archive, hooks
 from t3cc.send.archive import Manifest
-from t3cc.send.gitstate import GitState, git, normalize_origin, origin_url, remote_urls
 from t3cc.t3 import db
 from t3cc.t3.repo import Project, T3Repository
-
-Which = Callable[[str], str | None]
 
 
 @dataclass(frozen=True)
@@ -65,103 +62,6 @@ def find_project(projects: list[Project], manifest: Manifest, state: GitState | 
     return matches[0] if matches else None
 
 
-def _worktree_of(root: str, branch: str) -> str | None:
-    current = None
-    for line in git(root, "worktree", "list", "--porcelain").splitlines():
-        if line.startswith("worktree "):
-            current = line.removeprefix("worktree ")
-        elif line == f"branch refs/heads/{branch}":
-            return current
-    return None
-
-
-def _has_commit(root: str, sha: str) -> bool:
-    probe = subprocess.run(["git", "-C", root, "cat-file", "-e", f"{sha}^{{commit}}"], capture_output=True, check=False)
-    return probe.returncode == 0
-
-
-def _branch_tip(root: str, branch: str) -> str | None:
-    probe = subprocess.run(
-        ["git", "-C", root, "rev-parse", "--verify", "-q", f"refs/heads/{branch}"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    return probe.stdout.strip() if probe.returncode == 0 else None
-
-
-def _create_worktree(root: str, branch: str, head: str, which: Which) -> str:
-    tip = _branch_tip(root, branch)
-    if tip and tip != head:
-        if subprocess.run(["git", "-C", root, "merge-base", "--is-ancestor", tip, head], check=False).returncode:
-            raise T3ccError(f"branch {branch} here is at {tip[:12]}, which the session's {head[:12]} does not contain")
-        git(root, "branch", "-f", branch, head)
-    if which("wt"):
-        create = [] if tip else ["--create", "--base", head]
-        result = subprocess.run(
-            ["wt", "-C", root, "switch", *create, branch, "--no-cd", "--yes"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if result.returncode != 0:
-            raise T3ccError(f"wt switch {branch} failed: {(result.stderr or result.stdout).strip()}")
-    else:
-        path = Path(root).parent / f"{Path(root).name}.worktrees" / branch
-        new_branch = [] if tip else ["-b", branch]
-        git(root, "worktree", "add", "-q", *new_branch, str(path), branch if tip else head)
-    created = _worktree_of(root, branch)
-    if created is None:
-        raise T3ccError(f"no worktree for {branch} after creating it")
-    return created
-
-
-def _fast_forward_root(root: str, branch: str, root_head: str, head: str) -> str:
-    if subprocess.run(["git", "-C", root, "merge-base", "--is-ancestor", root_head, head], check=False).returncode:
-        raise T3ccError(f"{root} is on {branch} at {root_head[:12]}, which the session's {head[:12]} does not contain")
-    if git(root, "status", "--porcelain", "--untracked-files=no").strip():
-        raise T3ccError(f"{root} is behind the session on {branch} and has local changes: commit or stash them")
-    git(root, "merge", "-q", "--ff-only", head)
-    return head
-
-
-def checkout(root: str, manifest: Manifest, state: GitState, staging: Path, which: Which) -> tuple[str, bool]:
-    subprocess.run(["git", "-C", root, "fetch", "-q", "origin"], capture_output=True, check=False)
-    if "bundle" in manifest.payload:
-        git(root, "fetch", "-q", str(staging / archive.PAYLOAD / "bundle"), state.ref)
-    if not _has_commit(root, state.head):
-        raise T3ccError(f"this checkout lacks commit {state.head[:12]}: push it, or send with --dirty")
-    root_head = git(root, "rev-parse", "HEAD").strip()
-    root_branch = git(root, "branch", "--show-current").strip() or None
-    if state.branch is not None and not state.linked and state.branch == root_branch and root_head != state.head:
-        root_head = _fast_forward_root(root, root_branch, root_head, state.head)
-    if state.branch is None or (not state.linked and state.branch == root_branch and root_head == state.head):
-        if root_head != state.head:
-            raise T3ccError(f"{root} is at {root_head[:12]}, the session ran at {state.head[:12]} (detached)")
-        return root, False
-    existing = _worktree_of(root, state.branch)
-    if existing:
-        if git(existing, "rev-parse", "HEAD").strip() != state.head:
-            raise T3ccError(f"the worktree for {state.branch} at {existing} is not at {state.head[:12]}")
-        return existing, False
-    return _create_worktree(root, state.branch, state.head, which), True
-
-
-def apply_payload(target: str, manifest: Manifest, staging: Path) -> None:
-    payload = staging / archive.PAYLOAD
-    dirty_payload = "diff" in manifest.payload or "untracked" in manifest.payload
-    if dirty_payload and git(target, "status", "--porcelain").strip():
-        raise T3ccError(f"{target} has local changes: the session's uncommitted work would mix with them")
-    if "diff" in manifest.payload:
-        git(target, "apply", "--binary", str(payload / "diff"))
-    if "untracked" in manifest.payload:
-        with tarfile.open(payload / "untracked") as tar:
-            clashes = [name for name in tar.getnames() if Path(target, name).exists()]
-            if clashes:
-                raise T3ccError(f"untracked files already exist in {target}: {', '.join(clashes)}")
-            tar.extractall(target, filter="data")
-
-
 def place(manifest: Manifest, staging: Path, cwd: Path, store: ClaudeStore) -> Path:
     if store.by_session_id(manifest.session_id):
         raise T3ccError(f"session {manifest.session_id} is already on this environment")
@@ -190,12 +90,7 @@ def _clone(manifest: Manifest, state: GitState | None) -> str:
     assert manifest.clone is not None
     if state is None or state.origin is None:
         raise T3ccError("--clone needs a session that ran in a checkout with an origin")
-    target = Path(manifest.clone).expanduser()
-    if target.exists():
-        raise T3ccError(f"cannot clone into {target}: it already exists")
-    target.parent.mkdir(parents=True, exist_ok=True)
-    git(target.parent, "clone", "-q", state.origin, str(target))
-    return str(target.resolve())
+    return checkout.clone(state, Path(manifest.clone).expanduser())
 
 
 def receive(archive_path: Path, paths: Paths, which: Which = shutil.which) -> Received:
@@ -216,11 +111,10 @@ def receive(archive_path: Path, paths: Paths, which: Which = shutil.which) -> Re
             else:
                 root = project.workspace_root
             if state is None:
-                target, created = root, False
+                cwd, created = Path(root), False
             else:
-                target, created = checkout(root, manifest, state, staging, which)
-                apply_payload(target, manifest, staging)
-            cwd = Path(target, state.relative_cwd) if state else Path(target)
+                payload = staging / archive.PAYLOAD
+                cwd, created = checkout.prepare(root, state, payload, manifest.payload, which)
             failure = hooks.run(manifest.hooks.get("post-checkout"), str(cwd), hook_variables(manifest, str(cwd)))
             if failure:
                 raise T3ccError(f"post-checkout hook {failure}")

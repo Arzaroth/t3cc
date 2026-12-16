@@ -1,36 +1,23 @@
 import io
 import json
-import os
-import tarfile
 from pathlib import Path
 
 import pytest
+from resumove import gitstate
+from resumove.errors import MoveError
 
 from conftest import assistant, user
 from gitrepo import commit, git, isolated_git, origin_and_clone  # noqa: F401
 from t3cc import cli
 from t3cc.claude.store import ClaudeStore
 from t3cc.errors import T3ccError
-from t3cc.send import archive, gitstate, receive
+from t3cc.send import archive, receive
 from t3cc.send.archive import Manifest
 from t3cc.t3.repo import T3Repository
 
 pytestmark = pytest.mark.usefixtures("isolated_git")
 
 SID = "33333333-3333-4333-8333-333333333333"
-NO_WT = staticmethod(lambda name: None)
-
-WT = """#!/bin/sh
-root=$2; shift 3
-create=""; base=""
-while [ $# -gt 0 ]; do
-  case $1 in --create) create=1;; --base) base=$2; shift;; --no-cd|--yes) ;; *) branch=$1;; esac
-  shift
-done
-path="$(dirname "$root")/$(basename "$root").worktrees/$branch"
-if [ -n "$create" ]; then git -C "$root" worktree add -q -b "$branch" "$path" "$base"
-else git -C "$root" worktree add -q "$path" "$branch"; fi
-"""
 
 
 class Setup:
@@ -86,15 +73,6 @@ def setup(world, tmp_path):
     return Setup(world, tmp_path)
 
 
-def fake_wt(tmp_path, script=WT):
-    tool = tmp_path / "bin" / "wt"
-    tool.parent.mkdir(exist_ok=True)
-    tool.write_text(script)
-    tool.chmod(0o755)
-    os.environ["PATH"] = f"{tool.parent}:{os.environ['PATH']}"
-    return lambda name: str(tool)
-
-
 def test_receive_into_the_project_root(setup):
     hooks = {"post-checkout": "touch checked-out", "post-import": "echo nope >&2; exit 3"}
     result = setup.receive(setup.archive(setup.local, hooks=hooks))
@@ -123,11 +101,9 @@ def make_feature(setup, name="feature/x"):
     return worktree
 
 
-@pytest.mark.parametrize("with_wt", [False, True])
-def test_receive_unpushed_work_into_a_new_worktree(setup, with_wt):
+def test_receive_unpushed_work_into_a_new_worktree(setup):
     worktree = make_feature(setup)
-    which = fake_wt(setup.tmp) if with_wt else NO_WT
-    result = setup.receive(setup.archive(worktree / "notes"), which=which)
+    result = setup.receive(setup.archive(worktree / "notes"))
     target = setup.remote.parent / "app.worktrees" / "feature" / "x"
     assert result.worktree_created and result.cwd == str(target / "notes")
     assert (target / "feature.txt").read_text() == "work"
@@ -136,74 +112,9 @@ def test_receive_unpushed_work_into_a_new_worktree(setup, with_wt):
     assert setup.threads() == {SID}
 
 
-def test_receive_reuses_a_worktree_at_the_same_commit(setup):
-    worktree = make_feature(setup)
-    git(worktree, "checkout", "-q", "--", "README")
-    for path in ("notes/n.txt",):
-        (worktree / path).unlink()
-    git(worktree, "push", "-q", "origin", "feature/x")
-    git(setup.remote, "fetch", "-q", "origin")
-    existing = setup.remote.parent / "app.worktrees" / "feature" / "x"
-    git(setup.remote, "worktree", "add", "-q", "-b", "feature/x", str(existing), "origin/feature/x")
-    result = setup.receive(setup.archive(worktree))
-    assert result.cwd == str(existing) and not result.worktree_created
-
-
-def test_receive_refuses_a_worktree_elsewhere(setup):
-    worktree = make_feature(setup)
-    existing = setup.remote.parent / "elsewhere"
-    git(setup.remote, "worktree", "add", "-q", "-b", "feature/x", str(existing))
-    with pytest.raises(T3ccError, match="is not at"):
-        setup.receive(setup.archive(worktree))
-
-
-def test_receive_fast_forwards_an_idle_branch(setup):
-    worktree = make_feature(setup)
-    git(setup.remote, "branch", "feature/x")
-    result = setup.receive(setup.archive(worktree))
-    assert result.worktree_created
-    assert git(setup.remote, "rev-parse", "feature/x").strip() == git(worktree, "rev-parse", "HEAD").strip()
-
-
-def test_receive_fast_forwards_with_wt(setup):
-    worktree = make_feature(setup)
-    git(setup.remote, "branch", "feature/x")
-    assert setup.receive(setup.archive(worktree), which=fake_wt(setup.tmp)).worktree_created
-
-
-def test_receive_refuses_a_diverged_branch(setup):
-    worktree = make_feature(setup)
-    git(setup.remote, "checkout", "-q", "-b", "feature/x")
-    commit(setup.remote, "other.txt")
-    git(setup.remote, "checkout", "-q", "main")
-    with pytest.raises(T3ccError, match="does not contain"):
-        setup.receive(setup.archive(worktree))
-
-
-def test_receive_needs_the_commit(setup):
-    worktree = make_feature(setup)
-    with pytest.raises(T3ccError, match="lacks commit"):
-        setup.receive(setup.archive(worktree, dirty_ok=False))
-
-
-def test_receive_on_another_branch_of_the_main_checkout(setup):
-    git(setup.local, "checkout", "-q", "-b", "topic")
-    git(setup.local, "push", "-q", "origin", "topic")
-    result = setup.receive(setup.archive(setup.local))
-    assert result.worktree_created and result.cwd.endswith("app.worktrees/topic")
-
-
 def test_receive_detached(setup):
     git(setup.local, "checkout", "-q", "--detach")
     assert setup.receive(setup.archive(setup.local)).cwd == str(setup.remote)
-
-
-def test_receive_detached_elsewhere(setup):
-    commit(setup.local, "later.txt")
-    git(setup.local, "push", "-q", "origin", "main")
-    git(setup.local, "checkout", "-q", "--detach")
-    with pytest.raises(T3ccError, match="detached"):
-        setup.receive(setup.archive(setup.local))
 
 
 def test_receive_with_a_map_and_no_git(setup):
@@ -238,7 +149,7 @@ def test_receive_clones_and_creates_the_project(setup):
     clone = setup.tmp / "remote" / "fresh"
     result = setup.receive(setup.archive(setup.local, clone=str(clone)))
     assert result.cloned and result.project == str(clone) and (clone / "README").exists()
-    with pytest.raises(T3ccError, match="already exists"):
+    with pytest.raises(MoveError, match="already exists"):
         receive._clone(Manifest(SID, "", "", "", clone=str(clone)), gitstate.inspect(str(setup.local)))
     with pytest.raises(T3ccError, match="--clone needs"):
         receive._clone(Manifest(SID, "", "", "", clone=str(clone)), None)
@@ -251,26 +162,6 @@ def test_receive_refuses_ambiguous_origins(setup):
     setup.world.project(str(setup.tmp / "gone"))
     with pytest.raises(T3ccError, match="several T3 projects"):
         setup.receive(setup.archive(setup.local))
-
-
-def test_receive_refuses_mixing_with_local_changes(setup):
-    (setup.local / "README").write_text("session edit")
-    (setup.remote / "README").write_text("local edit")
-    with pytest.raises(T3ccError, match="has local changes"):
-        setup.receive(setup.archive(setup.local))
-    assert (setup.remote / "README").read_text() == "local edit"
-
-
-def test_receive_refuses_untracked_clashes(setup, tmp_path):
-    buffer = io.BytesIO()
-    with tarfile.open(fileobj=buffer, mode="w") as tar:
-        info = tarfile.TarInfo("README")
-        info.size = 1
-        tar.addfile(info, io.BytesIO(b"x"))
-    (tmp_path / "payload").mkdir()
-    (tmp_path / "payload" / "untracked").write_bytes(buffer.getvalue())
-    with pytest.raises(T3ccError, match="untracked files already exist"):
-        receive.apply_payload(str(setup.remote), Manifest(SID, "", "", "", payload=["untracked"]), tmp_path)
 
 
 def test_receive_refuses_a_session_already_here(setup):
@@ -289,14 +180,6 @@ def test_receive_stops_on_a_failed_post_checkout_hook(setup):
     with pytest.raises(T3ccError, match="post-checkout hook `false` failed"):
         setup.receive(setup.archive(setup.local, hooks={"post-checkout": "false"}))
     assert setup.store.by_session_id(SID) is None
-
-
-def test_receive_reports_wt_failures(setup):
-    worktree = make_feature(setup)
-    with pytest.raises(T3ccError, match="wt switch feature/x failed: broken"):
-        setup.receive(setup.archive(worktree), which=fake_wt(setup.tmp, "#!/bin/sh\necho broken >&2\nexit 1\n"))
-    with pytest.raises(T3ccError, match="no worktree for feature/x"):
-        setup.receive(setup.archive(worktree), which=fake_wt(setup.tmp, "#!/bin/sh\nexit 0\n"))
 
 
 def test_cli_receive(setup, capsys):
@@ -338,19 +221,3 @@ def test_receive_fast_forwards_a_project_root_behind(setup):
     result = setup.receive(setup.archive(setup.local))
     assert result.cwd == str(setup.remote) and not result.worktree_created
     assert git(setup.remote, "rev-parse", "HEAD").strip() == tip
-
-
-def test_receive_will_not_fast_forward_a_changed_root(setup):
-    commit(setup.local, "later.txt")
-    git(setup.local, "push", "-q", "origin", "main")
-    (setup.remote / "README").write_text("local edit")
-    with pytest.raises(T3ccError, match="behind the session on main and has local changes"):
-        setup.receive(setup.archive(setup.local))
-
-
-def test_receive_will_not_move_a_diverged_root(setup):
-    commit(setup.local, "later.txt")
-    git(setup.local, "push", "-q", "origin", "main")
-    commit(setup.remote, "own.txt")
-    with pytest.raises(T3ccError, match="does not contain"):
-        setup.receive(setup.archive(setup.local))
