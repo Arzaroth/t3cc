@@ -6,7 +6,7 @@ from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from resumove import gitstate
+from resumove import gitstate, transport
 from resumove.gitstate import GitState
 
 from t3cc import capabilities, procs, sync
@@ -17,12 +17,14 @@ from t3cc.paths import Paths
 from t3cc.remote import catalog
 from t3cc.remote.rpc import Connection
 from t3cc.remote.shell import RemoteShell
-from t3cc.send import archive, hooks, transport
+from t3cc.send import archive, hooks
 from t3cc.send.archive import Manifest
 from t3cc.t3 import db
 from t3cc.t3.repo import T3Repository
 
 REQUIRED = frozenset({"receive"})
+CHANNEL = "channel"
+TRANSPORTS = transport.names(CHANNEL)
 INCOMING = "$HOME/.cache/t3cc/incoming"
 
 
@@ -177,6 +179,7 @@ def deliver(
                 requested=options.transport,
                 which=which,
                 progress=progress,
+                direct=CHANNEL,
             )
             result = shell.run(f"t3cc receive {shlex.quote(dest)}", timeout=1800)
         finally:

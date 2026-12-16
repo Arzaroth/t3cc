@@ -20,7 +20,6 @@ from t3cc.remote import catalog
 from t3cc.remote.rpc import Connection
 from t3cc.remote.shell import RemoteShell
 from t3cc.send import hooks, receive, sender
-from t3cc.send.transport import NAMES as TRANSPORTS
 from t3cc.sync import SyncState
 from t3cc.t3 import db
 from t3cc.t3.repo import T3Repository, Thread
@@ -349,7 +348,9 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("send", help="move a Claude Code session into a connected T3 Code environment")
     p.add_argument("session", help="session id, id prefix or .jsonl path")
     p.add_argument("--env", required=True, help="environment label or id (see `t3cc envs`)")
-    p.add_argument("--transport", choices=TRANSPORTS, help="force a transport (default: the fastest both sides have)")
+    p.add_argument(
+        "--transport", choices=sender.TRANSPORTS, help="force a transport (default: the fastest both sides have)"
+    )
     p.add_argument("--dirty", action="store_true", help="carry unpushed commits and uncommitted or untracked files")
     p.add_argument("--copy", action="store_true", help="keep the local copy")
     p.add_argument(

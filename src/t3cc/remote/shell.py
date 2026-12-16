@@ -5,23 +5,14 @@ import shlex
 import time
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
+
+from resumove.shell import Result
 
 from t3cc.errors import T3ccError
 from t3cc.remote.rpc import Connection, RpcTimeout
 
 LINE_LIMIT = 4000
 WRITE_LIMIT = 60000
-
-
-@dataclass(frozen=True)
-class Result:
-    output: str
-    code: int
-
-    @property
-    def ok(self) -> bool:
-        return self.code == 0
 
 
 class RemoteShell:
