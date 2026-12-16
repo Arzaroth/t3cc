@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking for `send`:** the session archive is resumove 0.2.0's (format 2),
+  with t3cc's own fields under `extra.t3cc`, and the receiving feature is now
+  `receive.2`. Upgrade t3cc on both ends together; an older peer is refused
+  with "missing receive.2" (or "missing receive") rather than misread.
+- `send` and `receive` are built on resumove 0.2.0's archive, git state,
+  checkout and transport code, which also moves sessions over plain ssh
+  (`resumove <session> <host>:`).
+- A `wyrm` or `wormhole` sender that never prints its code, or does not exit
+  after the transfer, times out into the next transport instead of hanging.
+- `receive` checks the carried diff and untracked files whole before applying
+  any of them, refuses untracked symlinks pointing out of the checkout, and
+  rolls back a transcript it could not finish writing.
+- Python 3.11.4 or later is required.
+
 ## [0.4.2] - 2026-12-09
 
 ### Changed

@@ -97,20 +97,24 @@ in one of its terminals: no ssh, nothing else to configure. Linux only for now.
 ### Send
 
 `t3cc send <session> --env <label>` moves a session into a connected environment, through T3 Code's own
-connection (see Remote environments). The environment needs a t3cc with `receive`; `t3cc envs` says when it
-does not, and how to install one.
+connection (see Remote environments). The environment needs a t3cc with `receive.2` (0.5 or later, the same
+release on both ends); `t3cc envs` says when it does not, and how to install one. The archive, the git state,
+the checkout and the transports are [resumove](https://github.com/Arzaroth/resumove)'s, which does the same
+move over plain ssh (`resumove <session> <host>:`) when the far side has no T3 Code.
 
 1. The session's checkout is read: its remotes, the branch the session last ran on and that branch's commit.
    A checkout with unpushed commits or uncommitted changes is refused; `--dirty` carries them as a git bundle,
    a binary diff and a tar of the untracked files. Ignored files never travel.
 2. The transcript, its companion directory and that payload go out as one archive, over `wyrm` when both sides
    have it, then `wormhole`, then the environment's terminal (slow, but needs nothing installed);
-   `--transport` forces one. Every delivery is checked against the archive's sha256.
+   `--transport` forces one. Every delivery is checked against the archive's sha256, and a `wyrm` or
+   `wormhole` that stalls falls through to the next transport.
 3. On the environment, `t3cc receive` finds the T3 project whose checkout shares a remote with the session's.
    The session lands in the project root when that is on the session's branch (fast-forwarded to its commit
    when behind and clean), otherwise in the branch's worktree: an existing one at that commit, or a new one
    from `wt switch` (`git worktree add` under `<repo>.worktrees/<branch>` without wt). The transcript's working
    directory and companion paths are rewritten for its new place, and it is imported while T3 Code runs.
+   The carried diff and untracked files are checked whole before any of them is applied.
 4. Then, and only then, the local transcript and companion directory are removed. `--copy` keeps them,
    `--archive [DIR]` keeps a tarball of what was moved (default `~/.local/state/t3cc/moved`).
 
