@@ -6,7 +6,8 @@ from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from resumove import gitstate, transport
+from resumove import archive, gitstate, transport
+from resumove.archive import Manifest
 from resumove.gitstate import GitState
 
 from t3cc import capabilities, procs, sync
@@ -17,12 +18,12 @@ from t3cc.paths import Paths
 from t3cc.remote import catalog
 from t3cc.remote.rpc import Connection
 from t3cc.remote.shell import RemoteShell
-from t3cc.send import archive, hooks
-from t3cc.send.archive import Manifest
+from t3cc.send import hooks
+from t3cc.send.extras import Extras
 from t3cc.t3 import db
 from t3cc.t3.repo import T3Repository
 
-REQUIRED = frozenset({"receive"})
+REQUIRED = frozenset({"receive.2"})
 CHANNEL = "channel"
 TRANSPORTS = transport.names(CHANNEL)
 INCOMING = "$HOME/.cache/t3cc/incoming"
@@ -112,11 +113,13 @@ def prepare(ref: str, options: SendOptions, paths: Paths, proc_root: Path = proc
         source_artifacts=str(path.with_suffix("")),
         transcript_sha256=archive.sha256(transcript_bytes),
         git=state.as_dict() if state else None,
-        target_root=target_root,
-        clone=options.clone,
-        hooks={name: command for name, command in commands.items() if name in hooks.REMOTE},
         payload=sorted(payload),
-        environment=options.env,
+        extra=Extras(
+            environment=options.env,
+            target_root=target_root,
+            clone=options.clone,
+            hooks={name: command for name, command in commands.items() if name in hooks.REMOTE},
+        ).as_extra(),
     )
     data = archive.build(path, manifest, payload)
     return Prepared(path, parsed.session_id, state, manifest, data, commands)
@@ -125,7 +128,7 @@ def prepare(ref: str, options: SendOptions, paths: Paths, proc_root: Path = proc
 def hook_variables(prepared: Prepared, remote_dir: str = "") -> dict[str, str]:
     return {
         "T3CC_SESSION": prepared.session_id,
-        "T3CC_ENV": prepared.manifest.environment or "",
+        "T3CC_ENV": Extras.of(prepared.manifest).environment or "",
         "T3CC_BRANCH": (prepared.state.branch or "") if prepared.state else "",
         "T3CC_REMOTE_DIR": remote_dir,
     }

@@ -1,9 +1,11 @@
+import dataclasses
 import io
 import json
 from pathlib import Path
 
 import pytest
-from resumove import gitstate
+from resumove import archive, gitstate
+from resumove.archive import Manifest
 from resumove.errors import MoveError
 
 from conftest import assistant, user
@@ -11,8 +13,8 @@ from gitrepo import commit, git, isolated_git, origin_and_clone  # noqa: F401
 from t3cc import cli
 from t3cc.claude.store import ClaudeStore
 from t3cc.errors import T3ccError
-from t3cc.send import archive, receive
-from t3cc.send.archive import Manifest
+from t3cc.send import receive
+from t3cc.send.extras import Extras
 from t3cc.t3.repo import T3Repository
 
 pytestmark = pytest.mark.usefixtures("isolated_git")
@@ -55,7 +57,7 @@ class Setup:
             archive.sha256(transcript.read_bytes()),
             git=state.as_dict() if state else None,
             payload=sorted(payload),
-            **extra,
+            extra=Extras(**extra).as_extra(),
         )
         path = self.tmp / "incoming.tar.xz"
         path.write_bytes(archive.build(transcript, manifest, payload))
@@ -150,9 +152,9 @@ def test_receive_clones_and_creates_the_project(setup):
     result = setup.receive(setup.archive(setup.local, clone=str(clone)))
     assert result.cloned and result.project == str(clone) and (clone / "README").exists()
     with pytest.raises(MoveError, match="already exists"):
-        receive._clone(Manifest(SID, "", "", "", clone=str(clone)), gitstate.inspect(str(setup.local)))
+        receive._clone(Extras(clone=str(clone)), gitstate.inspect(str(setup.local)))
     with pytest.raises(T3ccError, match="--clone needs"):
-        receive._clone(Manifest(SID, "", "", "", clone=str(clone)), None)
+        receive._clone(Extras(clone=str(clone)), None)
 
 
 def test_receive_refuses_ambiguous_origins(setup):
@@ -166,7 +168,7 @@ def test_receive_refuses_ambiguous_origins(setup):
 
 def test_receive_refuses_a_session_already_here(setup):
     setup.world.transcript("/elsewhere", [user("x")], SID)
-    with pytest.raises(T3ccError, match="already on this environment"):
+    with pytest.raises(MoveError, match="is already here"):
         setup.receive(setup.archive(setup.local))
 
 
@@ -221,3 +223,13 @@ def test_receive_fast_forwards_a_project_root_behind(setup):
     result = setup.receive(setup.archive(setup.local))
     assert result.cwd == str(setup.remote) and not result.worktree_created
     assert git(setup.remote, "rev-parse", "HEAD").strip() == tip
+
+
+def test_receive_refuses_malformed_t3cc_fields(setup):
+    path = setup.archive(setup.local)
+    staging = setup.tmp / "staging"
+    manifest = archive.extract(path, staging)
+    bad = dataclasses.replace(manifest, extra={"t3cc": {"bogus": 1}})
+    path.write_bytes(archive.build(setup.source(setup.local), bad, {}))
+    with pytest.raises(T3ccError, match="t3cc fields are malformed"):
+        setup.receive(path)

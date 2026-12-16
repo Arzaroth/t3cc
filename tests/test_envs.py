@@ -9,7 +9,7 @@ from t3cc import capabilities, cli
 from t3cc.capabilities import Peer
 from test_catalog import profile, write_catalog
 
-CAPS = {"t3cc": "9.9.9", "protocol": 1, "features": ["import.live", "receive"]}
+CAPS = {"t3cc": "9.9.9", "protocol": 1, "features": ["import.live", "receive.2"]}
 
 
 def run(world, *argv):
