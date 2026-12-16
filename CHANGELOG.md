@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-16
+
 ### Changed
 
 - **Breaking for `send`:** the session archive is resumove 0.2.0's (format 2),
