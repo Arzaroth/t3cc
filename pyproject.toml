@@ -7,12 +7,12 @@ name = "t3cc"
 version = "0.4.2"
 description = "Move conversation history between Claude Code and T3 Code"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.11.4"
 license = "MIT"
 license-files = ["LICENSE"]
 dependencies = [
     "cryptography>=50.0.2",
-    "resumove @ git+https://github.com/Arzaroth/resumove@v0.1.1",
+    "resumove @ git+https://github.com/Arzaroth/resumove@v0.2.0",
     "websockets>=17.4",
 ]
 
