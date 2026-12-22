@@ -13,6 +13,7 @@ from t3cc.remote.rpc import Connection, RpcTimeout
 
 LINE_LIMIT = 4000
 WRITE_LIMIT = 60000
+READY = "t3cc-ready>"
 
 
 class RemoteShell:
@@ -36,9 +37,16 @@ class RemoteShell:
     def open(self) -> None:
         self._conn.call("terminal.open", {**self._ids, "cwd": self._cwd, "cols": 200, "rows": 50})
         self._attach = self._conn.send("terminal.attach", self._ids, stream=True)
-        self.write("exec env PS1= PS2= sh\r")
-        self.write("stty -echo\r")
+        self.write(f"exec env PS1='{READY[:4]}''{READY[4:]}' PS2= sh\r")
+        self._await_ready()
+        self.write("PS1=; stty -echo\r")
         self.run("true")
+
+    def _await_ready(self) -> None:
+        """A shell still starting drops what is typed ahead, so nothing goes out before its prompt."""
+        deadline = time.monotonic() + self._conn.timeout
+        while READY not in self._buffer:
+            self._read(max(deadline - time.monotonic(), 0.001))
 
     def close(self) -> None:
         with contextlib.suppress(T3ccError):

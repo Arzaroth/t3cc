@@ -72,6 +72,12 @@ def test_server_hangs_up(conn):
         conn.call("hang-up", {})
 
 
+def test_send_after_the_server_hung_up(conn):
+    conn._ws.close()
+    with pytest.raises(T3ccError, match="closed the connection"):
+        conn.call("echo", {})
+
+
 def test_open_refused(server):
     with pytest.raises(T3ccError, match=r"fake refused the connection \(HTTP 401\)"):
         Connection.open(env_for(server, token="wrong"))

@@ -87,7 +87,10 @@ class Connection:
         self._stack.close()
 
     def _send(self, message: dict) -> None:
-        self._ws.send(json.dumps(message))
+        try:
+            self._ws.send(json.dumps(message))
+        except ConnectionClosed as error:
+            raise T3ccError(f"{self.label} closed the connection: {error}") from None
 
     def send(self, tag: str, payload: dict, *, stream: bool = False) -> str:
         rid = str(next(self._ids))
