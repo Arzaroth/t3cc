@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Imports into T3 Code 0.1.16 and 0.1.17 (schema migrations 135 and 164)
+  without `--allow-unknown-schema`.
+
+### Fixed
+
+- Imported messages fill the search columns the way T3 Code 0.1.17 does: every
+  escaped character of a link's label reads unescaped, nested images and code
+  spans in labels included, and two-letter Chinese, Japanese and Korean words
+  can be found.
+
 ## [0.5.0] - 2026-12-16
 
 ### Changed
