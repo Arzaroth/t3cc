@@ -369,8 +369,8 @@ wheels = [
 
 [[package]]
 name = "resumove"
-version = "0.2.0"
-source = { git = "https://github.com/Arzaroth/resumove?rev=5da0d7b17401cc00cc07ea158e0c5a9a71928a97#5da0d7b17401cc00cc07ea158e0c5a9a71928a97" }
+version = "0.3.0"
+source = { git = "https://github.com/Arzaroth/resumove?rev=v0.3.0#6ed2ed8da2caaf1bd71822ad419de1282f4a2205" }
 
 [[package]]
 name = "ruff"
@@ -399,7 +399,7 @@ wheels = [
 
 [[package]]
 name = "t3cc"
-version = "0.5.0"
+version = "0.6.0"
 source = { editable = "." }
 dependencies = [
     { name = "cryptography" },
@@ -418,7 +418,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "cryptography", specifier = ">=50.0.2" },
-    { name = "resumove", git = "https://github.com/Arzaroth/resumove?rev=5da0d7b17401cc00cc07ea158e0c5a9a71928a97" },
+    { name = "resumove", git = "https://github.com/Arzaroth/resumove?rev=v0.3.0" },
     { name = "websockets", specifier = ">=17.4" },
 ]
 

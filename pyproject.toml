@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "t3cc"
-version = "0.5.0"
+version = "0.6.0"
 description = "Move conversation history between Claude Code, Codex and T3 Code"
 readme = "README.md"
 requires-python = ">=3.11.4"
@@ -12,7 +12,7 @@ license = "MIT"
 license-files = ["LICENSE"]
 dependencies = [
     "cryptography>=50.0.2",
-    "resumove @ git+https://github.com/Arzaroth/resumove@5da0d7b17401cc00cc07ea158e0c5a9a71928a97",
+    "resumove @ git+https://github.com/Arzaroth/resumove@v0.3.0",
     "websockets>=17.4",
 ]
 
