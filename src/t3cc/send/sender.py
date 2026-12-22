@@ -6,13 +6,13 @@ from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from resumove import archive, gitstate, transport
+from resumove import archive, codex, gitstate, transport
 from resumove.archive import Manifest
+from resumove.codex import CodexSession
+from resumove.errors import MoveError
 from resumove.gitstate import GitState
 
 from t3cc import capabilities, procs, sync
-from t3cc.claude import transcript as claude_transcript
-from t3cc.claude.store import ClaudeStore
 from t3cc.errors import T3ccError
 from t3cc.paths import Paths
 from t3cc.remote import catalog
@@ -20,10 +20,13 @@ from t3cc.remote.rpc import Connection
 from t3cc.remote.shell import RemoteShell
 from t3cc.send import hooks
 from t3cc.send.extras import Extras
+from t3cc.sessions import Sessions
 from t3cc.t3 import db
-from t3cc.t3.repo import T3Repository
+from t3cc.t3.repo import CODEX_PROVIDER, T3Repository
+from t3cc.transcripts import Transcript
 
 REQUIRED = frozenset({"receive.2"})
+REQUIRED_FOR_CODEX = REQUIRED | {"receive.codex"}
 CHANNEL = "channel"
 TRANSPORTS = transport.names(CHANNEL)
 INCOMING = "$HOME/.cache/t3cc/incoming"
@@ -51,6 +54,7 @@ class Prepared:
     manifest: Manifest
     data: bytes
     hooks: dict[str, str] = field(default_factory=dict)
+    codex: CodexSession | None = None
 
 
 @dataclass
@@ -74,17 +78,31 @@ def map_root(mapping: str, base: str) -> str:
     return str(Path(remote, base_path.relative_to(local_path)))
 
 
+def codex_session(parsed: Transcript, paths: Paths) -> CodexSession | None:
+    if parsed.provider != CODEX_PROVIDER:
+        return None
+    session = codex.find_session(paths.codex_home, parsed.session_id)
+    if session is None or session.transcript.resolve() != parsed.path.resolve():
+        raise T3ccError(f"{parsed.path} is not one of the sessions in {paths.codex_home}")
+    return session
+
+
 def prepare(ref: str, options: SendOptions, paths: Paths, proc_root: Path = procs.PROC) -> Prepared:
-    store = ClaudeStore(paths.claude_projects)
-    path = store.find(ref)
-    parsed = claude_transcript.parse(path)
+    sessions = Sessions(paths)
+    path = sessions.find(ref)
+    parsed = sessions.parse(path)
     if not parsed.has_user_message:
         raise T3ccError(f"{parsed.session_id} has no user message: nothing to send")
-    if pid := sync.session_pid(parsed.session_id, store.sessions_dir, proc_root):
+    session = codex_session(parsed, paths)
+    if session:
+        codex.refuse_open(session)
+        session = session.pinned()
+    elif pid := sync.session_pid(parsed.session_id, sessions.claude.sessions_dir, proc_root):
         raise T3ccError(f"claude (pid {pid}) has {parsed.session_id} open: close it first")
     if not parsed.cwd:
         raise T3ccError(f"{parsed.session_id} records no working directory")
-    state = gitstate.inspect(parsed.cwd, branch=parsed.branch)
+    branch = None if session else parsed.branch
+    state = gitstate.inspect(parsed.cwd, branch=branch)
     origin = gitstate.normalize_origin(state.origin) if state and state.origin else None
     configured = hooks.load(options.config, options.env, origin) if options.config else {}
     commands = {**configured, **options.hooks}
@@ -98,7 +116,7 @@ def prepare(ref: str, options: SendOptions, paths: Paths, proc_root: Path = proc
         }
         if failure := hooks.run(commands.get("pre-send"), local_dir, variables):
             raise T3ccError(f"pre-send hook {failure}")
-        state = gitstate.inspect(parsed.cwd, branch=parsed.branch)
+        state = gitstate.inspect(parsed.cwd, branch=branch)
     if state and (state.dirty or state.unpushed) and not options.dirty:
         raise T3ccError(
             f"{state.top} has {state.unpushed} unpushed commits"
@@ -110,7 +128,7 @@ def prepare(ref: str, options: SendOptions, paths: Paths, proc_root: Path = proc
     manifest = Manifest(
         session_id=parsed.session_id,
         source_cwd=parsed.cwd,
-        source_artifacts=str(path.with_suffix("")),
+        source_artifacts="" if session else str(path.with_suffix("")),
         transcript_sha256=archive.sha256(transcript_bytes),
         git=state.as_dict() if state else None,
         payload=sorted(payload),
@@ -120,9 +138,11 @@ def prepare(ref: str, options: SendOptions, paths: Paths, proc_root: Path = proc
             clone=options.clone,
             hooks={name: command for name, command in commands.items() if name in hooks.REMOTE},
         ).as_extra(),
+        codex=session.describe() if session else None,
     )
-    data = archive.build(path, manifest, payload)
-    return Prepared(path, parsed.session_id, state, manifest, data, commands)
+    companions = {agent: session.sessions / agent for agent in session.agents} if session else None
+    data = archive.build(path, manifest, payload, companions)
+    return Prepared(path, parsed.session_id, state, manifest, data, commands, session)
 
 
 def hook_variables(prepared: Prepared, remote_dir: str = "") -> dict[str, str]:
@@ -165,7 +185,7 @@ def deliver(
     progress: transport.Progress | None = None,
 ) -> tuple[dict, str, list[str]]:
     peer = capabilities.probe(shell)
-    missing = peer.missing(REQUIRED)
+    missing = peer.missing(REQUIRED_FOR_CODEX if prepared.codex else REQUIRED)
     if peer.version is None or not peer.protocol or missing:
         raise T3ccError(f"{label}: {peer.status()}")
     incoming = shell.check(f'mkdir -p "{INCOMING}" && cd "{INCOMING}" && pwd').strip()
@@ -192,17 +212,23 @@ def deliver(
     return _received(result.output), sent.used, sent.warnings
 
 
-def finish(prepared: Prepared, options: SendOptions) -> tuple[Path | None, bool]:
+def finish(prepared: Prepared, options: SendOptions) -> tuple[Path | None, bool, list[str]]:
     if options.copy:
-        return None, False
+        return None, False, []
     archived = None
     if options.archive_to:
         options.archive_to.mkdir(parents=True, exist_ok=True)
         archived = options.archive_to / f"{prepared.session_id}.tar.xz"
         archived.write_bytes(prepared.data)
+    if prepared.codex:
+        try:
+            prepared.codex.remove()
+        except MoveError as error:
+            return archived, False, [f"it is in both places now, the session here was kept: {error}"]
+        return archived, True, []
     prepared.path.unlink()
     shutil.rmtree(prepared.path.with_suffix(""), ignore_errors=True)
-    return archived, True
+    return archived, True, []
 
 
 def send(
@@ -223,7 +249,8 @@ def send(
         result.received, result.transport, warnings = deliver(prepared, options, shell, env.label, which, progress)
     result.notes.extend(warnings)
     result.notes.extend(result.received.get("warnings", []))
-    result.archived, result.removed = finish(prepared, options)
+    result.archived, result.removed, kept = finish(prepared, options)
+    result.notes.extend(kept)
     if note := local_thread_note(paths, prepared.session_id):
         result.notes.append(note)
     variables = hook_variables(prepared, result.received["cwd"])

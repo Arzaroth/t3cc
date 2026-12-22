@@ -9,15 +9,14 @@ from resumove import archive, checkout
 from resumove.archive import Manifest
 from resumove.checkout import Which
 from resumove.gitstate import GitState, normalize_origin, origin_url, remote_urls
-from resumove.receiver import place
+from resumove.receiver import codex_session, place, place_codex, refuse_existing_codex
 
 from t3cc import importer
-from t3cc.claude import transcript as claude_transcript
-from t3cc.claude.store import ClaudeStore
 from t3cc.errors import T3ccError
 from t3cc.paths import Paths
 from t3cc.send import hooks
 from t3cc.send.extras import Extras
+from t3cc.sessions import Sessions
 from t3cc.t3 import db
 from t3cc.t3.repo import Project, T3Repository
 
@@ -63,7 +62,10 @@ def find_project(projects: list[Project], extras: Extras, state: GitState | None
     return matches[0] if matches else None
 
 
-def _discard(path: Path) -> None:
+def _discard(manifest: Manifest, path: Path, paths: Paths) -> None:
+    if manifest.codex is not None:
+        codex_session(paths.codex_home, manifest).remove()
+        return
     path.unlink(missing_ok=True)
     shutil.rmtree(path.with_suffix(""), ignore_errors=True)
 
@@ -81,7 +83,9 @@ def receive(archive_path: Path, paths: Paths, which: Which = shutil.which) -> Re
         manifest = archive.extract(archive_path, staging)
         extras = Extras.of(manifest)
         state = GitState.from_dict(manifest.git) if manifest.git else None
-        store = ClaudeStore(paths.claude_projects)
+        sessions = Sessions(paths)
+        if manifest.codex is not None:
+            refuse_existing_codex(paths.codex_home, manifest)
         with closing(db.connect(paths, write=True)) as con:
             repo = T3Repository(con)
             project = find_project(repo.projects(), extras, state)
@@ -102,17 +106,18 @@ def receive(archive_path: Path, paths: Paths, which: Which = shutil.which) -> Re
             failure = hooks.run(extras.hooks.get("post-checkout"), str(cwd), variables)
             if failure:
                 raise T3ccError(f"post-checkout hook {failure}")
-            placed = place(manifest, staging, cwd, paths.claude_projects)
+            if manifest.codex is not None:
+                placed = place_codex(manifest, staging, cwd, paths.codex_home)
+            else:
+                placed = place(manifest, staging, cwd, paths.claude_projects)
             try:
                 options = importer.ImportOptions(project=root, create_project=cloned)
-                plan = importer.plan_import(
-                    repo, [claude_transcript.parse(placed)], options, t3_worktrees=paths.t3_worktrees
-                )
+                plan = importer.plan_import(repo, [sessions.parse(placed)], options, t3_worktrees=paths.t3_worktrees)
                 if not plan.items:
                     raise T3ccError(f"T3 Code would not import the session: {plan.skipped[0][1].value}")
-                result = importer.apply_import(repo, store, plan)[0]
+                result = importer.apply_import(repo, sessions.claude, plan)[0]
             except BaseException:
-                _discard(placed)
+                _discard(manifest, placed, paths)
                 raise
         warnings = []
         failure = hooks.run(extras.hooks.get("post-import"), str(cwd), variables)

@@ -370,7 +370,7 @@ wheels = [
 [[package]]
 name = "resumove"
 version = "0.2.0"
-source = { git = "https://github.com/Arzaroth/resumove?rev=cd54a09#cd54a09c8516ba3ccd85beee9574eb23cb0b4e10" }
+source = { git = "https://github.com/Arzaroth/resumove?rev=5da0d7b17401cc00cc07ea158e0c5a9a71928a97#5da0d7b17401cc00cc07ea158e0c5a9a71928a97" }
 
 [[package]]
 name = "ruff"
@@ -418,7 +418,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "cryptography", specifier = ">=50.0.2" },
-    { name = "resumove", git = "https://github.com/Arzaroth/resumove?rev=cd54a09" },
+    { name = "resumove", git = "https://github.com/Arzaroth/resumove?rev=5da0d7b17401cc00cc07ea158e0c5a9a71928a97" },
     { name = "websockets", specifier = ">=17.4" },
 ]
 

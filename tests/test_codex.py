@@ -1,19 +1,27 @@
 import io
 import json
+import sqlite3
+from contextlib import closing
 
 import pytest
+from resumove.errors import MoveError
 
 from conftest import MR, codex_item, codex_message, codex_record, user
 from gitrepo import isolated_git  # noqa: F401
 from t3cc import cli, sync
+from t3cc.capabilities import Peer
 from t3cc.claude.store import ClaudeStore
 from t3cc.codex.store import CodexStore
 from t3cc.errors import T3ccError
 from t3cc.importer import ImportOptions, apply_import, plan_import
 from t3cc.paths import Paths
+from t3cc.send import sender
+from t3cc.send.sender import SendOptions
 from t3cc.sessions import Sessions
 from t3cc.sync import SyncState
 from t3cc.t3.repo import T3Repository
+from test_receive import setup  # noqa: F401
+from test_send import env, server  # noqa: F401
 
 pytestmark = pytest.mark.usefixtures("isolated_git")
 
@@ -179,3 +187,77 @@ def test_cli_lists_and_imports_codex_sessions(world):
     assert "import: 2" in run(world, "import", "--all", "-n")[1]
     assert f"imported {CID}" in run(world, "import", CID)[1]
     assert "imported" in run(world, "list-codex")[1]
+
+
+def send(env, **options):  # noqa: F811
+    return sender.send(CID, SendOptions(env="box", **options), env.local.paths, which=lambda name: None)
+
+
+def codex_index(world):
+    con = sqlite3.connect(world.paths.codex_home / "state_5.sqlite")
+    con.executescript(
+        "CREATE TABLE IF NOT EXISTS threads (id TEXT PRIMARY KEY, cwd TEXT);"
+        "CREATE TABLE IF NOT EXISTS thread_spawn_edges (parent_thread_id TEXT, child_thread_id TEXT);"
+    )
+    return closing(con)
+
+
+def test_send_moves_a_codex_session_and_its_subagents(env, server):  # noqa: F811
+    source = env.local.rollout(env.clone, CHAT, CID)
+    child = env.local.rollout(
+        env.clone, CHAT, OTHER, source={"subagent": {"thread_spawn": {"parent_thread_id": CID, "depth": 1}}}
+    )
+    with codex_index(env.local) as con, con:
+        con.execute("INSERT INTO threads VALUES (?, ?)", (CID, str(env.clone)))
+        con.execute("INSERT INTO thread_spawn_edges VALUES (?, ?)", (CID, OTHER))
+    result = send(env)
+    assert result.received["thread_id"] == f"import:codex:{CID}" and result.removed
+    assert result.received["cwd"] == str(env.remote)
+    assert env.remote_ids() == {CID}
+    assert not source.exists() and not child.exists()
+    there = env.remote_world.paths.codex_home / source.relative_to(env.local.paths.codex_home)
+    assert str(env.remote) in there.read_text() and str(env.clone) not in there.read_text()
+    assert there.with_name(child.name).exists()
+
+
+def test_send_keeps_a_codex_session_that_went_on_meanwhile(env, server, monkeypatch):  # noqa: F811
+    source = env.local.rollout(env.clone, CHAT, CID)
+    deliver = sender.deliver
+
+    def slow(*args):
+        delivered = deliver(*args)
+        source.write_bytes(source.read_bytes() + b"{}\n")
+        return delivered
+
+    monkeypatch.setattr(sender, "deliver", slow)
+    result = send(env)
+    assert not result.removed and source.exists()
+    assert "it is in both places now" in result.notes[0]
+
+
+def test_send_refuses_an_older_peer_and_foreign_rollouts(env, server, monkeypatch, tmp_path):  # noqa: F811
+    source = env.local.rollout(env.clone, CHAT, CID)
+    old = Peer("0.5.0", 1, frozenset({"receive.2"}))
+    monkeypatch.setattr(sender.capabilities, "probe", lambda shell: old)
+    with pytest.raises(T3ccError, match=r"0\.5\.0"):
+        send(env)
+    assert source.exists()
+    foreign = tmp_path / source.name
+    foreign.write_bytes(source.read_bytes())
+    with pytest.raises(T3ccError, match="is not one of the sessions"):
+        sender.prepare(str(foreign), SendOptions(env="box"), env.local.paths)
+
+
+def test_receive_refuses_or_discards(setup, tmp_path):  # noqa: F811
+    world = setup.world
+    path = world.rollout(setup.local, CHAT, CID)
+    prepared = sender.prepare(CID, SendOptions(env="box", dirty=True), world.paths)
+    archived = tmp_path / "codex.tar.xz"
+    archived.write_bytes(prepared.data)
+    with pytest.raises(MoveError, match="is already here"):
+        setup.receive(archived)
+    path.unlink()
+    world.thread(setup.project, provider="codex", native_session=CID)
+    with pytest.raises(T3ccError, match="would not import"):
+        setup.receive(archived)
+    assert not path.exists()

@@ -21,7 +21,7 @@ SID = "44444444-4444-4444-8444-444444444444"
 T3CC = """#!/bin/sh
 if [ -e "{fake}/old" ] && [ "$1" = capabilities ]; then exit 2; fi
 if [ -e "{fake}/old" ] && [ "$1" = --version ]; then echo "t3cc 0.3.0"; exit 0; fi
-exec env T3CODE_HOME="{home}" CLAUDE_CONFIG_DIR="{claude}" "{python}" -m t3cc "$@"
+exec env T3CODE_HOME="{home}" CLAUDE_CONFIG_DIR="{claude}" CODEX_HOME="{codex}" "{python}" -m t3cc "$@"
 """
 
 
@@ -43,6 +43,7 @@ class Env:
                 fake=self.fake,
                 home=self.remote_world.paths.t3_home,
                 claude=self.remote_world.paths.claude_projects.parent,
+                codex=self.remote_world.paths.codex_home,
                 python=sys.executable,
             )
         )
