@@ -1,6 +1,6 @@
 import pytest
 
-from t3cc.claude.pull_requests import CreatedPullRequest, created_by
+from t3cc.pull_requests import CreatedPullRequest, created_by
 
 GH = "https://github.com/owner/repository/pull"
 

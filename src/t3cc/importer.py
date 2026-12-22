@@ -13,9 +13,9 @@ from enum import StrEnum
 from pathlib import Path
 
 from t3cc import timeutil
-from t3cc.claude.pull_requests import CreatedPullRequest
 from t3cc.claude.store import ClaudeStore
-from t3cc.claude.transcript import DEFAULT_MODEL, Message, Transcript, parse
+from t3cc.claude.transcript import DEFAULT_MODEL, parse
+from t3cc.pull_requests import CreatedPullRequest
 from t3cc.t3.events import ThreadEvent
 from t3cc.t3.repo import (
     CLAUDE_PROVIDER,
@@ -26,6 +26,7 @@ from t3cc.t3.repo import (
     imported_thread_id,
     provider_thread_id,
 )
+from t3cc.transcripts import Message, Transcript
 
 SESSION_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", re.I)
 WORKTREES_PARENT = re.compile(r"^(.*)\.worktrees/")
