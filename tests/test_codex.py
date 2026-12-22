@@ -7,7 +7,7 @@ import pytest
 from resumove.errors import MoveError
 
 from conftest import MR, codex_item, codex_message, codex_record, user
-from gitrepo import isolated_git  # noqa: F401
+from gitrepo import git, isolated_git  # noqa: F401
 from t3cc import cli, sync
 from t3cc.capabilities import Peer
 from t3cc.claude.store import ClaudeStore
@@ -246,6 +246,19 @@ def test_send_refuses_an_older_peer_and_foreign_rollouts(env, server, monkeypatc
     foreign.write_bytes(source.read_bytes())
     with pytest.raises(T3ccError, match="is not one of the sessions"):
         sender.prepare(str(foreign), SendOptions(env="box"), env.local.paths)
+
+
+def test_receive_records_the_branch_the_checkout_was_on(setup, tmp_path):  # noqa: F811
+    world = setup.world
+    git(setup.local, "switch", "-q", "-c", "feature/later")
+    path = world.rollout(setup.local, CHAT, CID)
+    prepared = sender.prepare(CID, SendOptions(env="box", dirty=True), world.paths)
+    archived = tmp_path / "codex.tar.xz"
+    archived.write_bytes(prepared.data)
+    path.unlink()
+    received = setup.receive(archived)
+    [thread] = T3Repository(world.db()).threads()
+    assert (thread.branch, thread.worktree_path) == ("feature/later", received.cwd)
 
 
 def test_receive_refuses_or_discards(setup, tmp_path):  # noqa: F811

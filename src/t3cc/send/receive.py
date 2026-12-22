@@ -2,7 +2,7 @@ import json
 import shutil
 import tempfile
 from contextlib import closing
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
 from resumove import archive, checkout
@@ -112,7 +112,10 @@ def receive(archive_path: Path, paths: Paths, which: Which = shutil.which) -> Re
                 placed = place(manifest, staging, cwd, paths.claude_projects)
             try:
                 options = importer.ImportOptions(project=root, create_project=cloned)
-                plan = importer.plan_import(repo, [sessions.parse(placed)], options, t3_worktrees=paths.t3_worktrees)
+                parsed = sessions.parse(placed)
+                if manifest.codex is not None:
+                    parsed = replace(parsed, branch=state.branch if state else None)
+                plan = importer.plan_import(repo, [parsed], options, t3_worktrees=paths.t3_worktrees)
                 if not plan.items:
                     raise T3ccError(f"T3 Code would not import the session: {plan.skipped[0][1].value}")
                 result = importer.apply_import(repo, sessions.claude, plan)[0]
