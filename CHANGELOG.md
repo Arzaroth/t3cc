@@ -11,6 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Imports into T3 Code 0.1.16 and 0.1.17 (schema migrations 135 and 164)
   without `--allow-unknown-schema`.
+- Codex sessions: `list-codex` lists them, `import` turns them into threads that
+  resume them, and `send` moves them to another environment with the subagents
+  they spawned. Both sides need this version to send one.
+- `import --all --agent claude|codex` takes the sessions of one agent.
+
+### Changed
+
+- `import --all` takes Codex sessions as well as Claude Code ones.
 
 ### Fixed
 

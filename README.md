@@ -1,12 +1,12 @@
 # t3cc
 
-Move conversation history between [Claude Code](https://claude.com/claude-code) and
-[T3 Code](https://github.com/pingdotgg/t3code).
+Move conversation history between [Claude Code](https://claude.com/claude-code) or
+[Codex](https://github.com/openai/codex) and [T3 Code](https://github.com/pingdotgg/t3code).
 
-- **import**: Claude Code sessions become T3 Code threads. The next message you send in T3 resumes the
-  same Claude session, so the model keeps its full context.
+- **import**: Claude Code and Codex sessions become T3 Code threads. The next message you send in T3 resumes
+  the same session, so the model keeps its full context.
 - **export**: T3 Code threads become Claude Code sessions you can pick up with `claude --resume`.
-- **send**: a local Claude Code session moves into a T3 Code environment the desktop app is connected to, on
+- **send**: a local Claude Code or Codex session moves into a T3 Code environment the desktop app is connected to, on
   the same branch in a worktree there, and becomes a thread of the matching project.
 
 T3 Code imports recent sessions on its own, but only during onboarding, only from the last 30 days, at most
@@ -30,10 +30,12 @@ mise run install-tool    # uv tool install --editable, so edits to the repo appl
 
 ```sh
 t3cc list-claude              # Claude Code sessions, marked t3 / imported / -
+t3cc list-codex               # the same for Codex sessions
 t3cc list-t3                  # T3 Code threads
 
 t3cc import --all --dry-run   # preview
 t3cc import --all
+t3cc import --all --agent codex
 t3cc import 3f8fa3a6 --project ~/Repos/app
 
 t3cc export <thread-id>       # prints the `claude --resume` command
@@ -53,11 +55,15 @@ t3cc send 2d59f854 --env sunkeeper
 
 ### Import
 
+- `--all` takes the sessions of both agents, `--agent claude` or `--agent codex` those of one. An id or a prefix
+  is looked up in both.
 - Sessions are matched to a T3 project by their working directory. A subdirectory or a `<repo>.worktrees/...`
   checkout goes to the enclosing project. `--project` forces a target, `--create-project` creates a missing one.
 - When a session ran outside the project root in a directory that still exists, the thread runs there, on the
   session's branch. `--no-worktree` runs it from the project root instead. If the directory is gone, the
   transcript is copied under the root so `claude --resume` still finds it.
+- A Codex session stays where it is, since Codex finds one by its id from any directory. Its thread takes the name
+  Codex gave it, or its first message. Codex subagents are not imported on their own.
 - Sessions T3 started itself, sessions already imported and sessions without a user message are skipped.
 - A PR the session opened with `gh pr create` or `glab mr create` is linked to the thread, by the rule T3
   applies to its own runs: the command printed the PR's URL on a line of its own. So is one opened with a
@@ -77,7 +83,7 @@ t3cc send 2d59f854 --env sunkeeper
 
 - A T3 thread running on Claude already has a Claude Code transcript: t3cc prints the resume command, and with
   `--to DIR` copies the transcript under DIR.
-- Other threads (Codex), or any thread with `--flatten`, are rebuilt from T3's messages as a new Claude Code
+- Other threads, Codex ones included, or any thread with `--flatten`, are rebuilt from T3's messages as a new Claude Code
   session. Only text and attachment names carry over, not tool calls.
 
 ### Link PRs
@@ -123,6 +129,11 @@ the project, and `--map LOCAL=REMOTE` names the remote directory of a checkout o
 remotes do not identify it. A local worktree left behind, or a local T3 thread of the session, is pointed out
 and left alone. A local `claude` with the session open stops the send.
 
+A Codex session moves the same way, with the subagents it spawned, and the environment's t3cc needs
+`receive.codex`. Codex does not record a branch change, so the session goes with the branch its checkout is on
+now. T3 Code keeps a Codex session open while its thread is in use, which stops the send too. A session that
+goes on during the send is kept here as well, and the send says so.
+
 Hooks run around a send when `~/.config/t3cc/config.toml` defines them, the most specific table winning:
 
 ```toml
@@ -150,7 +161,7 @@ T3's turns.
 
 The exception is a thread T3 runs from another directory (`--no-worktree`, or a session whose directory was
 gone at import). Claude Code keeps one transcript per directory, so T3's turns go to a copy and the original
-stops moving. `t3cc sync` compares the two line by line:
+stops moving. Codex keeps a single file per session, so its threads never need this. `t3cc sync` compares the two line by line:
 
 | State          | Meaning                                                   | Action                       |
 | -------------- | --------------------------------------------------------- | ---------------------------- |
@@ -182,6 +193,7 @@ blocked.
 | Variable            | Default     |
 | ------------------- | ----------- |
 | `CLAUDE_CONFIG_DIR` | `~/.claude` |
+| `CODEX_HOME`        | `~/.codex`  |
 | `T3CODE_HOME`       | `~/.t3`     |
 | `XDG_CONFIG_HOME`   | `~/.config` (send hooks: `t3cc/config.toml`) |
 | `XDG_STATE_HOME`    | `~/.local/state` (send archives: `t3cc/moved`) |
