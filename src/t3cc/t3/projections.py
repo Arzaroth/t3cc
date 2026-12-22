@@ -1,19 +1,13 @@
 """Apply events to T3 Code's orchestration V2 projection tables the way its ProjectionStore and ProjectStore do."""
 
 import json
-import re
 import sqlite3
 from collections.abc import Mapping
 from typing import Any
 
-PROJECTION_SCHEMA_VERSION = 2
+from t3cc.t3.search_text import readable_search_text
 
-MARKDOWN_LINK = re.compile(
-    r"(!?\[)((?:[^\[\]\n]|\[[^\[\]\n]*\])*)"
-    r"(\]\((?:<(?:\\.|[^<>\\\n])*>|(?:\\\S|[^()\s\\]|\([^()\s]*\))*)"
-    r"(?:[ \t]+(?:\"[^\"\n]*\"|'[^'\n]*'|\((?:\\.|[^()\\\n])*\)))?[ \t]*\))"
-)
-LABEL_ESCAPE = re.compile(r"\\([\\*_~&])|&#9(1|3);")
+PROJECTION_SCHEMA_VERSION = 2
 
 
 def dumps(value: Any) -> str:
@@ -32,17 +26,6 @@ def _upsert(con: sqlite3.Connection, table: str, key: str, row: Mapping[str, Any
 
 def _has_column(con: sqlite3.Connection, table: str, column: str) -> bool:
     return con.execute("SELECT 1 FROM pragma_table_info(?) WHERE name = ?", (table, column)).fetchone() is not None
-
-
-def _readable_label(link: re.Match[str]) -> str:
-    label = link[2]
-    decoded = LABEL_ESCAPE.sub(lambda m: m[1] or ("[" if m[2] == "1" else "]"), label)
-    return link[0] if decoded == label else decoded
-
-
-def readable_search_text(text: str) -> str | None:
-    readable = MARKDOWN_LINK.sub(_readable_label, text)
-    return None if readable == text else readable
 
 
 def _thread(con: sqlite3.Connection, thread: dict) -> None:

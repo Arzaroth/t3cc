@@ -5,7 +5,7 @@ import sqlite3
 import pytest
 
 from t3cc.errors import T3ccError
-from t3cc.t3 import db, projections
+from t3cc.t3 import db
 from t3cc.t3.events import EventWriter, ThreadEvent
 from t3cc.t3.repo import NewProject, T3Repository, Thread, imported_thread_id, pick_threads, provider_thread_id
 
@@ -124,22 +124,6 @@ def test_event_writer_appends_and_projects(world):
     assert tuple(metadata) == (rows[-1]["sequence"], 2)
     with pytest.raises(ValueError, match="no projection for thread.settled"):
         events.thread_events("s", [ThreadEvent("e4", "thread.settled", "t", {})])
-
-
-@pytest.mark.parametrize(
-    ("text", "readable"),
-    [
-        ("plain text", None),
-        ("[docs](https://example.com)", None),
-        (r"see [\_\_init\_\_.py](src/__init__.py)", "see __init__.py"),
-        (r"![a\*b](<img path.png> 'title')", "a*b"),
-        (r"[&#91;x&#93; \~ \& \\](a\(b\))", "[x] ~ & \\"),
-        (r"[\_ok](a(b)c) and [\_one](u) [\_two](v)", "_ok and _one _two"),
-        ("[\\_\nnope](u)", None),
-    ],
-)
-def test_readable_search_text(text, readable):
-    assert projections.readable_search_text(text) == readable
 
 
 def message_updated(message_id, text, streaming=False):
