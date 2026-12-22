@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `send` and `envs` reach other environments through T3 Code's own links
+  (`t3 environment link`, full access) instead of the desktop app's saved
+  logins. An environment has to be linked to be listed. They work without the
+  desktop app and the keyring.
+- t3cc's session on the other environment is limited to terminals and revoked
+  when the command ends.
+
+### Fixed
+
+- `send` and `envs` failed with "only bearer-token connections are supported"
+  since T3 Code ties its saved logins to a key of its own.
+- The remote shell exited at once on macOS, where input sent before the prompt
+  was lost.
+- A connection closed by the other side ended in a traceback.
+
+### Removed
+
+- The cryptography dependency.
+
 ## [0.6.0] - 2026-12-22
 
 ### Added

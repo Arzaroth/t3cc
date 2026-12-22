@@ -6,11 +6,11 @@ Move conversation history between [Claude Code](https://claude.com/claude-code) 
 - **import**: Claude Code and Codex sessions become T3 Code threads. The next message you send in T3 resumes
   the same session, so the model keeps its full context.
 - **export**: T3 Code threads become Claude Code sessions you can pick up with `claude --resume`.
-- **send**: a local Claude Code or Codex session moves into a T3 Code environment the desktop app is connected to, on
+- **send**: a local Claude Code or Codex session moves into a T3 Code environment linked to the one here, on
   the same branch in a worktree there, and becomes a thread of the matching project.
 
-T3 Code imports recent sessions on its own, but only during onboarding, only from the last 30 days, at most
-100 sessions and 200 messages each, and only for sessions started in a project's root. It has no export.
+T3 Code imports recent sessions on its own, from its Welcome page, but whole projects at a time, only from the
+last 30 days, at most 100 sessions a pass and 200 messages each, without tool activity. It has no export.
 t3cc writes the same records T3's importer writes, without those limits, so T3 treats the result as its own
 import and never imports the same session twice.
 
@@ -48,7 +48,7 @@ t3cc link-prs --all --dry-run # PRs imported sessions opened that their threads 
 t3cc link-prs --all
 
 t3cc capabilities            # what this t3cc supports, as JSON
-t3cc envs                    # T3 Code environments the desktop app is connected to
+t3cc envs                    # T3 Code environments linked to the one here
 t3cc send 2d59f854 --env sunkeeper --dry-run
 t3cc send 2d59f854 --env sunkeeper
 ```
@@ -95,15 +95,20 @@ listed as skipped. Like an import, it backs the database up first and works whil
 
 ### Remote environments
 
-`t3cc envs` lists the T3 Code environments the desktop app is connected to, and the t3cc installed on each. It
-reads the desktop's own list of connections (`connection-catalog.json`, decrypted with the key T3 Code keeps in
-the keyring, through `secret-tool`) and reaches each environment over T3 Code's own connection, running commands
-in one of its terminals: no ssh, nothing else to configure. Linux only for now.
+`t3cc envs` lists the environments linked to the T3 Code running here, and the t3cc installed on each. Links are
+T3 Code's own: `t3 environment link <url> --pairing-code <code> --access full-access`, with a code from `t3 pair`
+on the other machine. An environment the desktop app merely connects to is not linked.
+
+t3cc asks the local T3 Code for a one-time code to the linked environment, as T3 Code's own clients do, and runs
+commands in one of its terminals: no ssh, and no saved login to read. T3 Code hands that code out over a
+full-access link only, and such a link also lets the agents here work there without approval. t3cc's session
+there can only use terminals, and is revoked when the command ends; t3cc says so when it could not be. Tested
+with T3 Code 0.1.17.
 
 ### Send
 
-`t3cc send <session> --env <label>` moves a session into a connected environment, through T3 Code's own
-connection (see Remote environments). The environment needs a t3cc with `receive.2` (0.5 or later, the same
+`t3cc send <session> --env <label>` moves a session into a linked environment, through T3 Code's own link
+(see Remote environments). The environment needs a t3cc with `receive.2` (0.5 or later, the same
 release on both ends); `t3cc envs` says when it does not, and how to install one. The archive, the git state,
 the checkout and the transports are [resumove](https://github.com/Arzaroth/resumove)'s, which does the same
 move over plain ssh (`resumove <session> <host>:`) when the far side has no T3 Code.

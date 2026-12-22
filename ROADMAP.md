@@ -2,7 +2,7 @@
 
 ## Next
 
-- **Fetch**: the reverse of `send`, moving a thread's session from a connected environment back here.
+- **Fetch**: the reverse of `send`, moving a thread's session from a linked environment back here.
 - **macOS**: read the desktop's connections from the Keychain (`t3code Safe Storage`, `v10`, PBKDF2 with 1003
   iterations). Needs a Mac to test on; the shell side already uses only POSIX tools.
 - **Windows**: DPAPI-protected connections, and a PowerShell remote for environments running on Windows.
