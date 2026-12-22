@@ -12,6 +12,7 @@ FIXTURES = Path(__file__).parent / "fixtures"
 SCHEMAS = {
     "t3-0.1.5": (FIXTURES / "t3_schema.sql", 72, "WaitingLinkRequestIndex"),
     "t3-0.1.15": (FIXTURES / "t3_schema_0_1_15.sql", 133, "StripStoredToolOutputImageBytes"),
+    "t3-0.1.17": (FIXTURES / "t3_schema_0_1_17.sql", 164, "ProviderThreadNativeIdIndex"),
 }
 
 
