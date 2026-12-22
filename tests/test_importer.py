@@ -23,6 +23,7 @@ from t3cc.importer import (
     plan_import,
     resolve_project,
 )
+from t3cc.sessions import Sessions
 from t3cc.t3.repo import NewProject, Project, T3Repository
 
 SID = "22222222-2222-4222-8222-222222222222"
@@ -62,6 +63,7 @@ def fake_transcript(cwd, branch="feat", session_id=SID, messages=True):
     return transcript.Transcript(
         path=Path("/t.jsonl"),
         stat=os.stat(__file__),
+        provider="claudeAgent",
         session_id=session_id,
         title="T",
         model=None,
@@ -309,9 +311,10 @@ def test_missing_pull_requests(world):
     world.thread(project, thread_id="moved", provider="claudeAgent", raw_payload=gone)
     world.thread(project, thread_id="native", provider="claudeAgent")
     repo = T3Repository(world.db())
+    sessions = Sessions(world.paths)
     threads = {t.id: t for t in repo.threads()}
-    assert [pr.number for pr in missing_pull_requests(repo, threads["linked"])] == [1, 2]
+    assert [pr.number for pr in missing_pull_requests(repo, threads["linked"], sessions)] == [1, 2]
     repo.link_pull_requests("linked", [{"host": "GIT.example.com", "repository": "group/repo", "number": 1}], "n")
-    assert [pr.number for pr in missing_pull_requests(repo, threads["linked"])] == [2]
-    assert missing_pull_requests(repo, threads["moved"]) == []
-    assert missing_pull_requests(repo, threads["native"]) == []
+    assert [pr.number for pr in missing_pull_requests(repo, threads["linked"], sessions)] == [2]
+    assert missing_pull_requests(repo, threads["moved"], sessions) == []
+    assert missing_pull_requests(repo, threads["native"], sessions) == []

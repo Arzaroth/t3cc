@@ -108,7 +108,7 @@ def test_store_listing_and_lookup(world, tmp_path):
     loose = tmp_path / "loose.jsonl"
     loose.write_text("")
     assert store.find(str(loose)) == loose
-    with pytest.raises(T3ccError, match="no Claude Code session"):
+    with pytest.raises(T3ccError, match="no session matches"):
         store.find("zzzz")
     with pytest.raises(T3ccError, match="ambiguous"):
         store.find("")

@@ -44,12 +44,25 @@ def bash(tool_id, command, output, ts="2026-09-01T10:00:02.000Z"):
     return [call, result]
 
 
+def codex_record(kind, ts="2026-12-20T16:00:15.000Z", **payload):
+    return {"timestamp": ts, "type": kind, "payload": payload}
+
+
+def codex_message(role, text, **extra):
+    content = [{"type": "input_text" if role == "user" else "output_text", "text": text}]
+    return codex_record("response_item", type="message", role=role, content=content, **extra)
+
+
+def codex_item(kind, **item):
+    return codex_record("event_msg", type="item_completed", item={"type": kind, **item})
+
+
 class World:
     def __init__(self, root: Path, schema: str = "t3-0.1.5"):
         self.root = root
         self.schema = schema
         schema_file, migration_id, migration_name = SCHEMAS[schema]
-        self.paths = Paths(claude_projects=root / "claude" / "projects", t3_home=root / "t3")
+        self.paths = Paths(claude_projects=root / "claude" / "projects", codex_home=root / "codex", t3_home=root / "t3")
         self.connections = []
         self.paths.t3_db.parent.mkdir(parents=True)
         with sqlite3.connect(self.paths.t3_db) as con:
@@ -80,6 +93,18 @@ class World:
                     continue
                 base = {"sessionId": session_id, **({"cwd": str(cwd)} if stamp_cwd else {})}
                 fh.write(json.dumps({**base, **record}) + "\n")
+        return path
+
+    def rollout(self, cwd, records, session_id=None, *, source="cli", meta=True):
+        session_id = session_id or str(uuid.uuid4())
+        name = f"rollout-2026-12-20T16-00-15-{session_id}.jsonl"
+        path = self.paths.codex_home / "sessions" / "2026" / "12" / "20" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {"id": session_id, "cwd": str(cwd), "source": source, "git": {"branch": "feat"}}
+        records = [*([codex_record("session_meta", **payload)] if meta else []), *records]
+        path.write_text(
+            "".join(r if isinstance(r, str) else json.dumps(r, separators=(",", ":")) + "\n" for r in records)
+        )
         return path
 
     def project(self, root, project_id=None, title=None, deleted=False):

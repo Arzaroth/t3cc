@@ -207,8 +207,8 @@ def test_repo_session_sets(world):
             (json.dumps({"nativeThreadRef": {"nativeId": "c1"}}),),
         )
     repo = T3Repository(world.db())
-    assert repo.native_session_ids() == {"s1", "s4"}
-    assert repo.imported_session_ids() == {"s2"}
+    assert repo.native_session_ids() == {"s1", "s4", "c1"}
+    assert repo.imported_session_ids() == {"s2", "s3"}
 
 
 def test_provider_thread_id_matches_t3_derivation():
@@ -244,10 +244,12 @@ def test_repo_create_project(world):
     assert repo.create_project(NewProject("/"), "t").title == "/"
 
 
-def test_repo_bind_claude_session_keeps_existing(world):
+def test_repo_bind_session_keeps_existing(world):
     repo = T3Repository(world.db())
-    repo.bind_claude_session(thread_id="t", session_id="s", cwd="/c", source={"a": 1}, last_seen_at="n")
-    repo.bind_claude_session(thread_id="t", session_id="other", cwd="/d", source={}, last_seen_at="m")
+    repo.bind_session(
+        provider="claudeAgent", thread_id="t", session_id="s", cwd="/c", source={"a": 1}, last_seen_at="n"
+    )
+    repo.bind_session(provider="claudeAgent", thread_id="t", session_id="other", cwd="/d", source={}, last_seen_at="m")
     row = repo.con.execute("SELECT * FROM provider_session_runtime").fetchone()
     assert json.loads(row["resume_cursor_json"]) == {"threadId": "t", "resume": "s"}
     assert json.loads(row["runtime_payload_json"]) == {"cwd": "/c", "importedTranscripts": [{"a": 1}]}

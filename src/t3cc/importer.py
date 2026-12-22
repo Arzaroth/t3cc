@@ -1,4 +1,4 @@
-"""Claude Code sessions -> T3 Code threads that resume the same Claude session.
+"""Claude Code and Codex sessions -> T3 Code threads that resume the same session.
 
 Threads are written the way T3 Code's own AgentSessionImporter writes them (same thread ids, events, projections
 and provider binding), so T3 recognises them as imported and never imports them twice.
@@ -13,12 +13,15 @@ from enum import StrEnum
 from pathlib import Path
 
 from t3cc import timeutil
+from t3cc.claude import transcript as claude_transcript
 from t3cc.claude.store import ClaudeStore
-from t3cc.claude.transcript import DEFAULT_MODEL, parse
+from t3cc.codex import transcript as codex_transcript
 from t3cc.pull_requests import CreatedPullRequest
+from t3cc.sessions import Sessions
 from t3cc.t3.events import ThreadEvent
 from t3cc.t3.repo import (
     CLAUDE_PROVIDER,
+    CODEX_PROVIDER,
     NewProject,
     Project,
     T3Repository,
@@ -28,6 +31,7 @@ from t3cc.t3.repo import (
 )
 from t3cc.transcripts import Message, Transcript
 
+DEFAULT_MODELS = {CLAUDE_PROVIDER: claude_transcript.DEFAULT_MODEL, CODEX_PROVIDER: codex_transcript.DEFAULT_MODEL}
 SESSION_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", re.I)
 WORKTREES_PARENT = re.compile(r"^(.*)\.worktrees/")
 IMPORT_EVENT_PREFIX = "agent-session-import:v2"
@@ -63,7 +67,7 @@ class PlannedImport:
 
     @property
     def thread_id(self) -> str:
-        return imported_thread_id(self.transcript.session_id)
+        return imported_thread_id(self.transcript.session_id, self.transcript.provider)
 
 
 @dataclass
@@ -121,7 +125,7 @@ def place(
         return Placement(root, None, None, copy_transcript=False)
     if is_dir(cwd) and not no_worktree:
         return Placement(cwd, cwd, transcript.branch, copy_transcript=False)
-    return Placement(root, None, None, copy_transcript=True)
+    return Placement(root, None, None, copy_transcript=transcript.provider == CLAUDE_PROVIDER)
 
 
 def classify(transcript: Transcript, *, native: set[str], imported: set[str], t3_worktrees: Path) -> Skip | None:
@@ -228,11 +232,12 @@ def pull_request_link(pr: CreatedPullRequest) -> dict:
 
 def write_thread(repo: T3Repository, item: PlannedImport, project: Project) -> None:
     transcript, thread_id = item.transcript, item.thread_id
+    provider = transcript.provider
     messages = transcript.messages
     created_at = messages[0].created_at
     updated_at = max(m.created_at for m in messages)
     session_id = transcript.session_id
-    provider_thread = provider_thread_id(CLAUDE_PROVIDER, CLAUDE_PROVIDER, session_id)
+    provider_thread = provider_thread_id(provider, provider, session_id)
     links = [pull_request_link(pr) for pr in transcript.pull_requests]
     app_thread = {
         "createdBy": "system",
@@ -240,8 +245,8 @@ def write_thread(repo: T3Repository, item: PlannedImport, project: Project) -> N
         "id": thread_id,
         "projectId": project.id,
         "title": transcript.title.strip() or "Untitled thread",
-        "providerInstanceId": CLAUDE_PROVIDER,
-        "modelSelection": {"instanceId": CLAUDE_PROVIDER, "model": transcript.model or DEFAULT_MODEL},
+        "providerInstanceId": provider,
+        "modelSelection": {"instanceId": provider, "model": transcript.model or DEFAULT_MODELS[provider]},
         "runtimeMode": "full-access",
         "interactionMode": "default",
         "branch": item.placement.branch or None,
@@ -269,12 +274,12 @@ def write_thread(repo: T3Repository, item: PlannedImport, project: Project) -> N
     }
     native_thread = {
         "id": provider_thread,
-        "driver": CLAUDE_PROVIDER,
-        "providerInstanceId": CLAUDE_PROVIDER,
+        "driver": provider,
+        "providerInstanceId": provider,
         "providerSessionId": None,
         "appThreadId": thread_id,
         "ownerNodeId": None,
-        "nativeThreadRef": {"driver": CLAUDE_PROVIDER, "nativeId": session_id, "strength": "strong"},
+        "nativeThreadRef": {"driver": provider, "nativeId": session_id, "strength": "strong"},
         "nativeConversationHeadRef": None,
         "status": "idle",
         "firstRunOrdinal": None,
@@ -291,7 +296,7 @@ def write_thread(repo: T3Repository, item: PlannedImport, project: Project) -> N
             "thread.created",
             created_at,
             app_thread,
-            provider_instance_id=CLAUDE_PROVIDER,
+            provider_instance_id=provider,
         ),
         *(event for index, message in enumerate(messages) for event in _message_events(thread_id, index, message)),
         ThreadEvent(
@@ -299,20 +304,21 @@ def write_thread(repo: T3Repository, item: PlannedImport, project: Project) -> N
             "provider-thread.updated",
             updated_at,
             native_thread,
-            driver=CLAUDE_PROVIDER,
-            provider_instance_id=CLAUDE_PROVIDER,
+            driver=provider,
+            provider_instance_id=provider,
         ),
     ]
     repo.events.thread_events(thread_id, events)
 
     stat = transcript.stat
-    repo.bind_claude_session(
+    repo.bind_session(
+        provider=provider,
         thread_id=thread_id,
         session_id=session_id,
         cwd=item.placement.cwd,
         source={
-            "provider": CLAUDE_PROVIDER,
-            "providerInstanceId": CLAUDE_PROVIDER,
+            "provider": provider,
+            "providerInstanceId": provider,
             "providerSessionId": session_id,
             "filePath": str(transcript.path),
             "size": stat.st_size,
@@ -325,12 +331,12 @@ def write_thread(repo: T3Repository, item: PlannedImport, project: Project) -> N
     )
 
 
-def missing_pull_requests(repo: T3Repository, thread: Thread) -> list[CreatedPullRequest]:
+def missing_pull_requests(repo: T3Repository, thread: Thread, sessions: Sessions) -> list[CreatedPullRequest]:
     source = Path(thread.imported_from or "")
     if not thread.imported_from or not source.is_file():
         return []
     linked = repo.pull_request_keys(thread.id)
-    return [pr for pr in parse(source).pull_requests if pr.key.lower() not in linked]
+    return [pr for pr in sessions.parse(source).pull_requests if pr.key.lower() not in linked]
 
 
 def apply_import(

@@ -5,6 +5,7 @@ from typing import Any
 
 from t3cc import pull_requests, timeutil
 from t3cc.pull_requests import CreatedPullRequest
+from t3cc.t3.repo import CLAUDE_PROVIDER
 from t3cc.transcripts import Message, Transcript, clean, extract_text, records
 
 DEFAULT_MODEL = "claude-opus-5-5"
@@ -63,6 +64,7 @@ def parse(path: Path) -> Transcript:
     return Transcript(
         path=path,
         stat=stat,
+        provider=CLAUDE_PROVIDER,
         session_id=session_id,
         title=custom_title or ai_title or derived or "Imported thread",
         model=model,

@@ -23,6 +23,7 @@ class Message:
 class Transcript:
     path: Path
     stat: os.stat_result
+    provider: str
     session_id: str
     title: str
     model: str | None

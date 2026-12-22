@@ -8,14 +8,16 @@ from pathlib import Path
 @dataclass(frozen=True)
 class Paths:
     claude_projects: Path
+    codex_home: Path
     t3_home: Path
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] = os.environ, home: Path | None = None) -> "Paths":
         home = home or Path.home()
         claude_config = Path(env["CLAUDE_CONFIG_DIR"]) if env.get("CLAUDE_CONFIG_DIR") else home / ".claude"
+        codex_home = Path(env["CODEX_HOME"]) if env.get("CODEX_HOME") else home / ".codex"
         t3_home = Path(env["T3CODE_HOME"]) if env.get("T3CODE_HOME") else home / ".t3"
-        return cls(claude_projects=claude_config / "projects", t3_home=t3_home)
+        return cls(claude_projects=claude_config / "projects", codex_home=codex_home, t3_home=t3_home)
 
     @property
     def t3_db(self) -> Path:

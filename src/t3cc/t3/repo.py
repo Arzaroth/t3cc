@@ -9,6 +9,7 @@ from t3cc.errors import T3ccError
 from t3cc.t3.events import EventWriter, ThreadEvent, new_id
 
 CLAUDE_PROVIDER = "claudeAgent"
+CODEX_PROVIDER = "codex"
 
 
 @dataclass(frozen=True)
@@ -103,8 +104,8 @@ def pick_threads(
     return selected
 
 
-def imported_thread_id(session_id: str) -> str:
-    return f"import:{CLAUDE_PROVIDER}:{session_id}"
+def imported_thread_id(session_id: str, provider: str = CLAUDE_PROVIDER) -> str:
+    return f"import:{provider}:{session_id}"
 
 
 def provider_thread_id(driver: str, provider_instance_id: str, native_thread_id: str) -> str:
@@ -124,22 +125,23 @@ class T3Repository:
         return [Project(r["project_id"], r["title"], r["workspace_root"]) for r in rows]
 
     def native_session_ids(self) -> set[str]:
-        """Claude sessions T3 Code started itself, whatever its thread ids look like."""
+        """Claude and Codex sessions T3 Code started itself, whatever its thread ids look like."""
         cursors = self.con.execute("SELECT resume_cursor_json FROM provider_session_runtime")
         native = {sid for (cursor,) in cursors if isinstance(sid := _json(cursor).get("resume"), str)}
         provider_threads = self.con.execute(
             "SELECT json_extract(payload_json, '$.nativeThreadRef.nativeId') FROM "
-            "orchestration_v2_projection_provider_threads WHERE driver = ?",
-            (CLAUDE_PROVIDER,),
+            "orchestration_v2_projection_provider_threads WHERE driver IN (?, ?)",
+            (CLAUDE_PROVIDER, CODEX_PROVIDER),
         )
         return native | {sid for (sid,) in provider_threads if sid}
 
     def imported_session_ids(self) -> set[str]:
-        prefix = imported_thread_id("")
+        prefixes = [imported_thread_id("", provider) for provider in (CLAUDE_PROVIDER, CODEX_PROVIDER)]
         rows = self.con.execute(
-            "SELECT thread_id FROM orchestration_v2_projection_threads WHERE thread_id GLOB ?", (prefix + "*",)
+            "SELECT thread_id FROM orchestration_v2_projection_threads WHERE thread_id GLOB ? OR thread_id GLOB ?",
+            [f"{prefix}*" for prefix in prefixes],
         )
-        return {thread_id[len(prefix) :] for (thread_id,) in rows}
+        return {thread_id.rsplit(":", 1)[1] for (thread_id,) in rows}
 
     def create_project(self, new: NewProject, now: str) -> Project:
         project = Project(new_id(), new.title, new.workspace_root)
@@ -158,9 +160,13 @@ class T3Repository:
         )
         return project
 
-    def bind_claude_session(
-        self, *, thread_id: str, session_id: str, cwd: str, source: dict, last_seen_at: str
+    def bind_session(
+        self, *, provider: str, thread_id: str, session_id: str, cwd: str, source: dict, last_seen_at: str
     ) -> None:
+        if provider == CLAUDE_PROVIDER:
+            cursor = {"threadId": thread_id, "resume": session_id}
+        else:
+            cursor = {"threadId": session_id}
         self.con.execute(
             """INSERT INTO provider_session_runtime (thread_id, provider_name, provider_instance_id, adapter_key,
                  runtime_mode, status, last_seen_at, resume_cursor_json, runtime_payload_json)
@@ -168,11 +174,11 @@ class T3Repository:
                ON CONFLICT (thread_id) DO NOTHING""",
             (
                 thread_id,
-                CLAUDE_PROVIDER,
-                CLAUDE_PROVIDER,
-                CLAUDE_PROVIDER,
+                provider,
+                provider,
+                provider,
                 last_seen_at,
-                json.dumps({"threadId": thread_id, "resume": session_id}),
+                json.dumps(cursor),
                 json.dumps({"cwd": cwd, "importedTranscripts": [source]}),
             ),
         )

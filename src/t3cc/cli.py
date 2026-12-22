@@ -11,7 +11,6 @@ from typing import TextIO
 from resumove.errors import MoveError
 
 from t3cc import __version__, capabilities, exporter, importer, sync, timeutil
-from t3cc.claude import transcript as claude_transcript
 from t3cc.claude.store import ClaudeStore
 from t3cc.errors import T3ccError
 from t3cc.exporter import ExportKind
@@ -20,9 +19,10 @@ from t3cc.remote import catalog
 from t3cc.remote.rpc import Connection
 from t3cc.remote.shell import RemoteShell
 from t3cc.send import hooks, receive, sender
+from t3cc.sessions import AGENTS, Sessions
 from t3cc.sync import SyncState
 from t3cc.t3 import db
-from t3cc.t3.repo import T3Repository, Thread
+from t3cc.t3.repo import CODEX_PROVIDER, T3Repository, Thread
 
 
 def _warn_if_running(paths: Paths, out: TextIO) -> bool:
@@ -37,14 +37,23 @@ def _summary(counts: dict[str, int]) -> str:
 
 
 def cmd_list_claude(args: argparse.Namespace, paths: Paths, out: TextIO) -> int:
+    return _list_sessions("claude", args.limit, paths, out)
+
+
+def cmd_list_codex(args: argparse.Namespace, paths: Paths, out: TextIO) -> int:
+    return _list_sessions("codex", args.limit, paths, out)
+
+
+def _list_sessions(agent: str, limit: int, paths: Paths, out: TextIO) -> int:
+    sessions = Sessions(paths)
     with closing(db.connect(paths, write=False)) as con:
         repo = T3Repository(con)
         native, imported = repo.native_session_ids(), repo.imported_session_ids()
     shown = 0
-    for path in ClaudeStore(paths.claude_projects).all_transcripts():
-        if shown >= args.limit:
+    for path in sessions.all_transcripts(agent):
+        if shown >= limit:
             break
-        t = claude_transcript.parse(path)
+        t = sessions.parse(path)
         if not t.messages:
             continue
         shown += 1
@@ -67,26 +76,26 @@ def cmd_list_t3(args: argparse.Namespace, paths: Paths, out: TextIO) -> int:
     return 0
 
 
-def _import_sources(args: argparse.Namespace, store: ClaudeStore) -> list[Path]:
+def _import_sources(args: argparse.Namespace, sessions: Sessions) -> list[Path]:
     if args.all:
-        paths = store.all_transcripts()
+        paths = sessions.all_transcripts(args.agent)
         if args.since:
             cutoff = dt.datetime.fromisoformat(args.since).timestamp()
             paths = [p for p in paths if p.stat().st_mtime >= cutoff]
         return paths
     if not args.sessions:
         raise T3ccError("give session ids/paths, or --all")
-    return [store.find(ref) for ref in args.sessions]
+    return [sessions.find(ref) for ref in args.sessions]
 
 
 def cmd_import(args: argparse.Namespace, paths: Paths, out: TextIO) -> int:
-    store = ClaudeStore(paths.claude_projects)
-    sources = _import_sources(args, store)
+    sessions = Sessions(paths)
+    sources = _import_sources(args, sessions)
     with closing(db.connect(paths, write=not args.dry_run, allow_unknown_schema=args.allow_unknown_schema)) as con:
         repo = T3Repository(con)
         options = importer.ImportOptions(args.project, args.create_project, args.no_worktree)
         plan = importer.plan_import(
-            repo, (claude_transcript.parse(p) for p in sources), options, t3_worktrees=paths.t3_worktrees
+            repo, (sessions.parse(p) for p in sources), options, t3_worktrees=paths.t3_worktrees
         )
         if args.all:
             _print_missing_projects(plan, out)
@@ -100,7 +109,7 @@ def cmd_import(args: argparse.Namespace, paths: Paths, out: TextIO) -> int:
             return 0
         running = _warn_if_running(paths, out)
         print(f"backup: {db.backup(con, paths.t3_db)}", file=out)
-        for result in importer.apply_import(repo, store, plan):
+        for result in importer.apply_import(repo, sessions.claude, plan):
             copied = f" (transcript copied to {result.copied_to.parent.name})" if result.copied_to else ""
             print(f"imported {_describe(result.item)}{copied}", file=out)
     print(_summary(plan.counts()), file=out)
@@ -161,7 +170,7 @@ def cmd_link_prs(args: argparse.Namespace, paths: Paths, out: TextIO) -> int:
         repo = T3Repository(con)
         selected = sync.select_imported(repo.threads(), args.threads)
         gone = [t for t in selected if t.imported_from and not Path(t.imported_from).is_file()]
-        planned = [(t, importer.missing_pull_requests(repo, t)) for t in selected if t not in gone]
+        planned = [(t, importer.missing_pull_requests(repo, t, Sessions(paths))) for t in selected if t not in gone]
         planned = [(thread, prs) for thread, prs in planned if prs]
         if planned and not args.dry_run:
             _warn_if_running(paths, out)
@@ -252,6 +261,11 @@ def cmd_receive(args: argparse.Namespace, paths: Paths, out: TextIO) -> int:
     return 0
 
 
+def _resume_command(thread: Thread) -> str:
+    command = "codex resume" if thread.provider == CODEX_PROVIDER else "claude --resume"
+    return f"{command} {thread.resume_session_id}"
+
+
 def _sync_message(result: sync.SyncResult) -> str:
     state = result.state
     if state is SyncState.SAME_FILE:
@@ -259,9 +273,9 @@ def _sync_message(result: sync.SyncResult) -> str:
     if state is SyncState.IN_SYNC:
         return "in sync"
     if state is SyncState.FORKED:
-        return f"T3 moved to another session, resume it with: claude --resume {result.thread.resume_session_id}"
+        return f"T3 moved to another session, resume it with: {_resume_command(result.thread)}"
     if state is SyncState.MISSING:
-        missing = [str(p) for p in (result.original, result.t3_copy) if not p.is_file()]
+        missing = [str(p) for p in dict.fromkeys((result.original, result.t3_copy)) if not p.is_file()]
         return f"missing transcript: {', '.join(missing)}"
     if state is SyncState.BEHIND:
         return "original is ahead of T3's copy (continued in Claude Code), left alone"
@@ -291,7 +305,7 @@ def _export_line(thread: Thread, result: exporter.ExportResult | None, dry_run: 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="t3cc", description="Move conversation history between Claude Code and T3 Code."
+        prog="t3cc", description="Move conversation history between Claude Code, Codex and T3 Code."
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -300,14 +314,19 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-n", "--limit", type=int, default=30)
     p.set_defaults(func=cmd_list_claude)
 
+    p = sub.add_parser("list-codex", help="list Codex sessions and their T3 status")
+    p.add_argument("-n", "--limit", type=int, default=30)
+    p.set_defaults(func=cmd_list_codex)
+
     p = sub.add_parser("list-t3", help="list T3 Code threads")
     p.add_argument("-n", "--limit", type=int, default=30)
     p.add_argument("--project", help="workspace root to filter on")
     p.set_defaults(func=cmd_list_t3)
 
-    p = sub.add_parser("import", help="Claude Code sessions -> T3 Code threads")
+    p = sub.add_parser("import", help="Claude Code and Codex sessions -> T3 Code threads")
     p.add_argument("sessions", nargs="*", help="session ids, id prefixes or .jsonl paths")
-    p.add_argument("--all", action="store_true", help="every Claude Code session not already in T3")
+    p.add_argument("--all", action="store_true", help="every session not already in T3")
+    p.add_argument("--agent", choices=AGENTS, help="with --all: only this agent's sessions")
     p.add_argument("--since", help="with --all: only sessions modified since this ISO date")
     p.add_argument("--project", help="target T3 project (id, title or workspace root) instead of matching by cwd")
     p.add_argument("--create-project", action="store_true", help="create the T3 project when none matches")

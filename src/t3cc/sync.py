@@ -19,7 +19,7 @@ from t3cc import procs
 from t3cc.claude.store import ClaudeStore
 from t3cc.errors import T3ccError
 from t3cc.paths import backup_path
-from t3cc.t3.repo import Thread, pick_threads
+from t3cc.t3.repo import CODEX_PROVIDER, Thread, pick_threads
 
 
 class SyncState(StrEnum):
@@ -102,15 +102,19 @@ def sync_thread(
 ) -> SyncResult:
     session_id = thread.resume_session_id
     if not thread.imported_from or not session_id:
-        raise T3ccError(f"thread {thread.id} was not imported from Claude Code")
+        raise T3ccError(f"thread {thread.id} was not imported by t3cc")
     original = Path(thread.imported_from)
-    t3_copy = store.session_path(t3_cwd(thread), session_id)
+    t3_copy = original if thread.provider == CODEX_PROVIDER else store.session_path(t3_cwd(thread), session_id)
 
     def result(
         state: SyncState, *, replaces: bool = False, backup: Path | None = None, blocked_by: int | None = None
     ) -> SyncResult:
         return SyncResult(thread, state, original, t3_copy, replaces, backup, blocked_by)
 
+    if thread.provider == CODEX_PROVIDER:
+        if not original.stem.endswith(session_id):
+            return result(SyncState.FORKED)
+        return result(SyncState.SAME_FILE if original.is_file() else SyncState.MISSING)
     if session_id != original.stem:
         return result(SyncState.FORKED)
     if t3_copy == original:

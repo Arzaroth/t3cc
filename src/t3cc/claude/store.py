@@ -28,6 +28,9 @@ class ClaudeStore:
         hits = sorted(self.projects.glob(f"*/{session_id}.jsonl"), key=lambda p: p.stat().st_size, reverse=True)
         return hits[0] if hits else None
 
+    def has(self, ref: str) -> bool:
+        return any(self.projects.glob(f"*/{ref}*.jsonl"))
+
     def find(self, ref: str) -> Path:
         candidate = Path(ref).expanduser()
         if candidate.suffix == ".jsonl" and candidate.is_file():
@@ -35,7 +38,7 @@ class ClaudeStore:
         hits = list(self.projects.glob(f"*/{ref}*.jsonl"))
         ids = sorted({hit.stem for hit in hits})
         if not ids:
-            raise T3ccError(f"no Claude Code session matches '{ref}'")
+            raise T3ccError(f"no session matches '{ref}'")
         if len(ids) > 1:
             raise T3ccError(f"'{ref}' is ambiguous: {', '.join(ids[:5])}")
         return max(hits, key=lambda p: p.stat().st_size)
