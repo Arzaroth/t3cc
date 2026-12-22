@@ -1,6 +1,7 @@
 """What T3 Code's search indexes for a message, computed the way its messageSearchIndex does."""
 
 import re
+import unicodedata
 from bisect import bisect_left
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -185,3 +186,11 @@ def readable_search_text(text: str) -> str | None:
                     outer.active = outer.active and not outer.is_link
     flush(len(text), len(text))
     return "".join(token.text for token in tokens) if decoded_label else None
+
+
+def cjk_search_pairs(text: str) -> str | None:
+    """Every two adjacent CJK letters of the text, each pair once, or None when it holds none."""
+    if not MAY_HOLD_CJK.search(text):
+        return None
+    pairs = dict.fromkeys(CJK_PAIRS.findall(unicodedata.normalize("NFC", text)))
+    return " ".join(pairs) or None

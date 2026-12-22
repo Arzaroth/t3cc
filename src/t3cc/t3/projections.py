@@ -5,7 +5,7 @@ import sqlite3
 from collections.abc import Mapping
 from typing import Any
 
-from t3cc.t3.search_text import readable_search_text
+from t3cc.t3.search_text import cjk_search_pairs, readable_search_text
 
 PROJECTION_SCHEMA_VERSION = 2
 
@@ -63,8 +63,12 @@ def _message(con: sqlite3.Connection, message: dict) -> None:
         "updated_at": message["updatedAt"],
         "payload_json": dumps(message),
     }
+    settled_text = None if message["streaming"] else message["text"]
+    readable = readable_search_text(settled_text or "")
     if _has_column(con, "orchestration_v2_projection_messages", "search_text"):
-        row["search_text"] = None if message["streaming"] else readable_search_text(message["text"])
+        row["search_text"] = readable
+    if _has_column(con, "orchestration_v2_projection_messages", "cjk_bigrams"):
+        row["cjk_bigrams"] = cjk_search_pairs(readable or settled_text or "")
     _upsert(con, "orchestration_v2_projection_messages", "message_id", row)
 
 

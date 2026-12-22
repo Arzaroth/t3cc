@@ -1,6 +1,6 @@
 import pytest
 
-from t3cc.t3.search_text import readable_search_text
+from t3cc.t3.search_text import cjk_search_pairs, readable_search_text
 
 
 @pytest.mark.parametrize(
@@ -35,3 +35,17 @@ from t3cc.t3.search_text import readable_search_text
 )
 def test_readable_search_text(text, readable):
     assert readable_search_text(text) == readable
+
+
+@pytest.mark.parametrize(
+    ("text", "pairs"),
+    [
+        ("plain", None),
+        ("\u65e5", None),
+        ("\u3002\u2026", None),
+        ("\u65e5\u672c\u8a9e ok \u65e5\u672c", "\u65e5\u672c \u672c\u8a9e"),
+        ("\u1112\u1161\u11ab\u1100\u116e\u11a8", "\ud55c\uad6d"),
+    ],
+)
+def test_cjk_search_pairs(text, pairs):
+    assert cjk_search_pairs(text) == pairs

@@ -161,6 +161,26 @@ def test_message_search_text_where_the_schema_has_it(world):
     assert len(con.execute(search, ['"__init__.py"']).fetchall()) == 1
 
 
+def test_message_cjk_pairs_where_the_schema_has_them(world):
+    con = world.db()
+    EventWriter(con).thread_events(
+        "s",
+        [
+            message_updated("m0", "[\\_\u65e5\u672c](u)\u8a9e"),
+            message_updated("m1", "plain"),
+            message_updated("m2", "\u65e5\u672c", streaming=True),
+        ],
+    )
+    columns = {r["name"] for r in con.execute("PRAGMA table_info(orchestration_v2_projection_messages)")}
+    if world.schema != "t3-0.1.17":
+        assert "cjk_bigrams" not in columns
+        return
+    rows = con.execute("SELECT message_id, cjk_bigrams FROM orchestration_v2_projection_messages ORDER BY 1")
+    assert [tuple(r) for r in rows] == [("m0", "\u65e5\u672c \u672c\u8a9e"), ("m1", None), ("m2", None)]
+    search = "SELECT rowid FROM orchestration_v2_message_cjk_search WHERE orchestration_v2_message_cjk_search MATCH ?"
+    assert len(con.execute(search, ["\u672c\u8a9e"]).fetchall()) == 1
+
+
 def test_repo_projects_skip_deleted(world):
     keep = world.project("/keep")
     world.project("/gone", deleted=True)
