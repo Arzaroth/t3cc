@@ -15,8 +15,7 @@ from resumove.gitstate import GitState
 from t3cc import capabilities, procs, sync
 from t3cc.errors import T3ccError
 from t3cc.paths import Paths
-from t3cc.remote import catalog
-from t3cc.remote.rpc import Connection
+from t3cc.remote import links
 from t3cc.remote.shell import RemoteShell
 from t3cc.send import hooks
 from t3cc.send.extras import Extras
@@ -244,9 +243,10 @@ def send(
     result = SendResult(prepared)
     if options.dry_run:
         return result
-    env = catalog.find(catalog.load(paths), options.env)
-    with Connection.open(env) as conn, RemoteShell(conn) as shell:
-        result.received, result.transport, warnings = deliver(prepared, options, shell, env.label, which, progress)
+    with links.local(paths) as t3:
+        grant = t3.pair(links.find(t3.environments(), options.env))
+    with links.connect(grant, result.notes) as shell:
+        result.received, result.transport, warnings = deliver(prepared, options, shell, grant.label, which, progress)
     result.notes.extend(warnings)
     result.notes.extend(result.received.get("warnings", []))
     result.archived, result.removed, kept = finish(prepared, options)

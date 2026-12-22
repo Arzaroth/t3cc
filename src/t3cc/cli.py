@@ -15,9 +15,7 @@ from t3cc.claude.store import ClaudeStore
 from t3cc.errors import T3ccError
 from t3cc.exporter import ExportKind
 from t3cc.paths import Paths
-from t3cc.remote import catalog
-from t3cc.remote.rpc import Connection
-from t3cc.remote.shell import RemoteShell
+from t3cc.remote import links
 from t3cc.send import hooks, receive, sender
 from t3cc.sessions import AGENTS, Sessions
 from t3cc.sync import SyncState
@@ -193,21 +191,24 @@ def cmd_capabilities(args: argparse.Namespace, paths: Paths, out: TextIO) -> int
     return 0
 
 
-def _environment_status(env: catalog.Environment) -> str:
+def _environment_status(t3: links.LocalT3, env: links.Environment) -> str:
+    notes: list[str] = []
     try:
-        with Connection.open(env, timeout=15) as conn, RemoteShell(conn) as shell:
-            return capabilities.probe(shell).status()
+        with links.connect(t3.pair(env), notes, timeout=15) as shell:
+            status = capabilities.probe(shell).status()
     except T3ccError as error:
         return f"unreachable: {error}"
+    return "; ".join([status, *notes])
 
 
 def cmd_envs(args: argparse.Namespace, paths: Paths, out: TextIO) -> int:
-    environments = catalog.load(paths)
-    if not environments:
-        print("no environments connected in T3 Code", file=out)
-    for env in environments:
-        status = "-" if args.no_probe else _environment_status(env)
-        print(f"{env.label:<20}  {env.http_url:<32}  {status}", file=out)
+    with links.local(paths) as t3:
+        environments = t3.environments()
+        if not environments:
+            print(f"no environment is linked to the T3 Code here; {links.LINK_HINT}", file=out)
+        for env in environments:
+            status = "-" if args.no_probe else _environment_status(t3, env)
+            print(f"{env.label:<20}  {env.urls[0]:<32}  {status}", file=out)
     return 0
 
 
@@ -360,11 +361,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-n", "--dry-run", action="store_true")
     p.set_defaults(func=cmd_link_prs)
 
-    p = sub.add_parser("envs", help="list the T3 Code environments the desktop app is connected to")
+    p = sub.add_parser("envs", help="list the environments linked to the T3 Code here")
     p.add_argument("--no-probe", action="store_true", help="do not connect to check their t3cc")
     p.set_defaults(func=cmd_envs)
 
-    p = sub.add_parser("send", help="move a Claude Code session into a connected T3 Code environment")
+    p = sub.add_parser("send", help="move a session into a linked T3 Code environment")
     p.add_argument("session", help="session id, id prefix or .jsonl path")
     p.add_argument("--env", required=True, help="environment label or id (see `t3cc envs`)")
     p.add_argument(

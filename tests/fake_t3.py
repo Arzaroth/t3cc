@@ -5,15 +5,26 @@ import contextlib
 import json
 import os
 import pty
+import socket
 import subprocess
 import threading
+import urllib.parse
 from collections.abc import Callable
 from http import HTTPStatus
+from http.client import parse_headers
+from pathlib import Path
 
 from websockets.exceptions import ConnectionClosed
 from websockets.sync.server import ServerConnection, serve
 
 ACK_WINDOW = 8
+VERSION = "9.9.9"
+CODE = "one-time"
+T3 = """#!/bin/sh
+echo "$*" >>"{log}"
+[ "$3" = issue ] && echo '{{"sessionId": "local-1", "token": "{token}"}}'
+[ ! -e "{log}.broken" ]
+"""
 
 
 class Call:
@@ -128,8 +139,16 @@ class FakeT3:
             "terminal.close": self._terminal_close,
         }
         self.terminals: dict[str, Terminal] = {}
+        self.links: list[dict] = []
+        self.pairing: dict = {}
+        self.redeemed: list[dict] = []
+        self.log: Path | None = None
+        self.handlers["peerLinks.list"] = lambda call: call.succeed({"links": self.links})
+        self.handlers["peerLinks.pairClient"] = self._pair_client
         self._server = serve(self._handle, "127.0.0.1", 0, process_request=self._authorize)
         self.port = self._server.socket.getsockname()[1]
+        self._websocket = self._server.handler
+        self._server.handler = self._dispatch
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
 
     @property
@@ -177,6 +196,57 @@ class FakeT3:
             del self.terminals[call.payload["terminalId"]]
             terminal.close()
             call.succeed()
+
+    def link(self, t3_home: Path, monkeypatch, label: str = "box", url: str | None = None) -> Path:
+        """Runs as the T3 Code of `t3_home`, linked to an environment that is this same server."""
+        self.log = t3_home / "t3.log"
+        command = t3_home / "runtime" / "versions" / VERSION / "t3"
+        command.parent.mkdir(parents=True)
+        command.write_text(T3.format(log=self.log, token=self.token))
+        command.chmod(0o755)
+        runtime = t3_home / "userdata" / "server-runtime.json"
+        runtime.parent.mkdir(exist_ok=True)
+        runtime.write_text(json.dumps({"origin": self.url, "serverVersion": VERSION}))
+        self.links = [{"environmentId": "env-1", "label": label, "urls": [url or self.url]}]
+        self.pairing = {"type": "credential", "urls": [url or self.url], "credential": CODE}
+        monkeypatch.setenv("T3CODE_HOME", str(t3_home))
+        return self.log
+
+    def commands(self) -> list[str]:
+        return self.log.read_text().splitlines() if self.log and self.log.exists() else []
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.port}"
+
+    def _pair_client(self, call: Call) -> None:
+        assert call.payload == {"environmentId": "env-1"}
+        call.succeed(self.pairing)
+
+    def _dispatch(self, sock: socket.socket, addr) -> None:
+        if sock.recv(5, socket.MSG_PEEK) == b"GET /" and sock.recv(8, socket.MSG_PEEK) != b"GET /api":
+            self._websocket(sock, addr)
+            return
+        with sock, sock.makefile("rb") as reader:
+            path = reader.readline().split()[1]
+            body = reader.read(int(parse_headers(reader).get("Content-Length", 0)))
+            status, answer = self._session() if path == b"/api/auth/session" else self._token(body)
+            data = json.dumps(answer).encode()
+            sock.sendall(f"HTTP/1.1 {status}\r\nContent-Length: {len(data)}\r\n\r\n".encode() + data)
+        with self._server.lock:
+            self._server.handler_threads.discard(threading.current_thread())
+
+    def _session(self) -> tuple[str, dict]:
+        if any("revoke remote-1" in line for line in self.commands()):
+            return "200 OK", {"authenticated": False}
+        return "200 OK", {"authenticated": True, "sessionId": "remote-1"}
+
+    def _token(self, body: bytes) -> tuple[str, dict]:
+        form = dict(urllib.parse.parse_qsl(body.decode()))
+        self.redeemed.append(form)
+        if form["subject_token"] != CODE or len(self.redeemed) > 1:
+            return "401 Unauthorized", {}
+        return "200 OK", {"access_token": self.token}
 
     def _authorize(self, connection: ServerConnection, request):
         if "orchestrationProtocol=2" not in request.path:

@@ -12,7 +12,6 @@ from t3cc.errors import T3ccError
 from t3cc.send import sender
 from t3cc.send.sender import SendOptions
 from t3cc.t3.repo import T3Repository
-from test_catalog import profile, write_catalog
 
 pytestmark = pytest.mark.usefixtures("isolated_git")
 
@@ -69,15 +68,9 @@ def env(world, tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def server(env):
+def server(env, monkeypatch):
     with FakeT3() as fake:
-        data = {
-            "profiles": [profile("env-1", "box", fake.port)],
-            "credentials": [
-                {"connectionId": "bearer:env-1", "credential": {"_tag": "BearerConnectionCredential", "token": "tok"}}
-            ],
-        }
-        write_catalog(env.local, data, password=b"peanuts", prefix=b"v10")
+        fake.link(env.local.paths.t3_home, monkeypatch)
         yield fake
 
 

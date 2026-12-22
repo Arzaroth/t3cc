@@ -6,8 +6,7 @@ import pytest
 from fake_t3 import FakeT3
 from t3cc.errors import T3ccError
 from t3cc.remote import shell as shell_module
-from t3cc.remote.catalog import Environment
-from t3cc.remote.rpc import Connection
+from t3cc.remote.rpc import Connection, Endpoint
 from t3cc.remote.shell import RemoteShell, Result
 
 
@@ -19,7 +18,7 @@ def server():
 
 @pytest.fixture
 def conn(server):
-    with Connection.open(Environment("e", "fake", "h", server.ws_url, "tok"), timeout=10) as connection:
+    with Connection.open(Endpoint("fake", server.url, "tok"), timeout=10) as connection:
         yield connection
 
 

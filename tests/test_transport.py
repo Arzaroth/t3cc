@@ -6,8 +6,7 @@ from resumove import transport
 from resumove.errors import MoveError
 
 from fake_t3 import FakeT3
-from t3cc.remote.catalog import Environment
-from t3cc.remote.rpc import Connection
+from t3cc.remote.rpc import Connection, Endpoint
 from t3cc.remote.shell import RemoteShell
 from t3cc.send.sender import CHANNEL
 
@@ -50,7 +49,7 @@ def tools(tmp_path, monkeypatch):
 def shell(tmp_path, tools):
     with (
         FakeT3() as server,
-        Connection.open(Environment("e", "fake", "h", server.ws_url, "tok"), timeout=10) as conn,
+        Connection.open(Endpoint("fake", server.url, "tok"), timeout=10) as conn,
         RemoteShell(conn, cwd=str(tmp_path)) as remote,
     ):
         yield remote

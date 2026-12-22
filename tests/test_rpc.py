@@ -6,12 +6,11 @@ import pytest
 from fake_t3 import FakeT3
 from t3cc.errors import T3ccError
 from t3cc.remote import rpc
-from t3cc.remote.catalog import Environment
-from t3cc.remote.rpc import Connection, RpcError
+from t3cc.remote.rpc import Connection, Endpoint, RpcError
 
 
-def env_for(server: FakeT3, token: str | None = "tok", ws_url: str | None = None) -> Environment:
-    return Environment("env-1", "fake", "http://unused/", ws_url or server.ws_url, token)
+def env_for(server: FakeT3, token: str = "tok") -> Endpoint:
+    return Endpoint("fake", server.url, token)
 
 
 @pytest.fixture
@@ -89,17 +88,12 @@ def test_open_with_an_old_protocol(server, monkeypatch):
         Connection.open(env_for(server))
 
 
-def test_open_needs_a_bearer_token(server):
-    with pytest.raises(T3ccError, match="only bearer-token"):
-        Connection.open(env_for(server, token=None))
-
-
 def test_open_unreachable():
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
     with pytest.raises(T3ccError, match="fake is unreachable"):
-        Connection.open(Environment("e", "fake", "h", f"ws://127.0.0.1:{port}/", "tok"), timeout=2)
+        Connection.open(Endpoint("fake", f"http://127.0.0.1:{port}", "tok"), timeout=2)
 
 
 @pytest.mark.parametrize(

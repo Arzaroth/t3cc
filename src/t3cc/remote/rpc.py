@@ -4,15 +4,22 @@ import time
 from collections import defaultdict, deque
 from collections.abc import Iterator
 from contextlib import ExitStack
+from dataclasses import dataclass, field
 from typing import Any
 
 from websockets.exceptions import ConnectionClosed, InvalidStatus, WebSocketException
 from websockets.sync.client import ClientConnection, connect
 
 from t3cc.errors import T3ccError
-from t3cc.remote.catalog import Environment
 
 PROTOCOL_QUERY: str = "orchestrationProtocol=2"
+
+
+@dataclass(frozen=True)
+class Endpoint:
+    label: str
+    url: str
+    token: str = field(repr=False)
 
 
 class RpcError(T3ccError):
@@ -56,10 +63,8 @@ class Connection:
         self._streams: set[str] = set()
 
     @classmethod
-    def open(cls, env: Environment, timeout: float = 30.0) -> "Connection":
-        if not env.token:
-            raise T3ccError(f"{env.label}: only bearer-token connections are supported")
-        url = f"{env.ws_url.rstrip('/')}/ws?{PROTOCOL_QUERY}"
+    def open(cls, env: Endpoint, timeout: float = 30.0) -> "Connection":
+        url = f"ws{env.url.removeprefix('http').rstrip('/')}/ws?{PROTOCOL_QUERY}"
         stack = ExitStack()
         try:
             ws = stack.enter_context(
