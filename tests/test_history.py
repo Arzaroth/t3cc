@@ -79,6 +79,7 @@ A, B, C = ("user", "a"), ("assistant", "b"), ("assistant", "c")
         ((A, B, ("user", "/model")), (A, B), HistoryState.IN_SYNC, 0),
         ((("user", "<command-name>/x</command-name>"), B), (("user", "$x"), B), HistoryState.IN_SYNC, 0),
         ((A, B, C, A, B), (A, B), HistoryState.BEHIND, 3),
+        ((("user", "/x"), B, ("user", "note"), C, A, B, C), (("user", "$x"), B, C), HistoryState.BEHIND, 3),
         ((A, B), (), HistoryState.BEHIND, 2),
         ((A, B), (C,), HistoryState.DIVERGED, 2),
     ],

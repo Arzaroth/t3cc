@@ -5,7 +5,6 @@ T3 shows the messages in its own database and does not read the transcript again
 
 import sqlite3
 from dataclasses import dataclass
-from difflib import SequenceMatcher
 from enum import StrEnum
 
 from t3cc import timeutil
@@ -42,13 +41,35 @@ def _keys(messages: tuple[Message, ...] | list[ThreadMessage]) -> list[tuple[str
     return [(m.role, " ".join(m.text.split())) for m in messages]
 
 
+def _shared_end(transcript: list[tuple[str, str]], shown: list[tuple[str, str]]) -> tuple[int, int]:
+    """Where each side stands after their longest common subsequence, at its earliest.
+
+    Sessions repeat short messages, so a later match must not win over an earlier one: it would hide what lies between.
+    """
+    start = 0
+    while start < min(len(transcript), len(shown)) and transcript[start] == shown[start]:
+        start += 1
+    rest = shown[start:]
+    lengths = [0] * (len(rest) + 1)
+    longest, end = 0, (start, start)
+    for position, message in enumerate(transcript[start:], start + 1):
+        diagonal = 0
+        for i, other in enumerate(rest, 1):
+            above = lengths[i]
+            lengths[i] = diagonal + 1 if message == other else max(above, lengths[i - 1])
+            diagonal = above
+        if lengths[-1] > longest:
+            longest = lengths[-1]
+            end = (position, start + lengths.index(longest))
+    return end
+
+
 def compare(transcript: tuple[Message, ...], shown: list[ThreadMessage]) -> tuple[HistoryState, tuple[Message, ...]]:
     """What the transcript holds past the last message both sides share.
 
     Earlier differences are expected: T3 words slash commands and context handoffs its own way.
     """
-    blocks = SequenceMatcher(None, _keys(transcript), _keys(shown), autojunk=False).get_matching_blocks()
-    transcript_end, shown_end = max(((b.a + b.size, b.b + b.size) for b in blocks if b.size), default=(0, 0))
+    transcript_end, shown_end = _shared_end(_keys(transcript), _keys(shown))
     missing = transcript[transcript_end:]
     if not any(m.role == "assistant" for m in missing):
         return HistoryState.IN_SYNC, ()
