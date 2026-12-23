@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `sync` adds to an imported thread the messages its session gained in Claude
+  Code since T3 Code last saw it, and has T3 resume the whole session.
+
+### Changed
+
+- `sync` updates T3's copy of a transcript when the original went on in Claude
+  Code, instead of leaving it alone.
+- `sync` refuses an untested T3 schema version without `--allow-unknown-schema`,
+  as the other commands that write to the database do.
+
+### Fixed
+
+- `sync` said "in sync" for threads that showed only part of their session.
+
 ## [0.7.0] - 2026-12-22
 
 ### Changed

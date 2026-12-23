@@ -41,7 +41,7 @@ t3cc import 3f8fa3a6 --project ~/Repos/app
 t3cc export <thread-id>       # prints the `claude --resume` command
 t3cc export --all --project ~/Repos/app
 
-t3cc sync --all --dry-run    # which originals T3 has moved past
+t3cc sync --all --dry-run    # which threads and sessions have drifted apart
 t3cc sync --all
 
 t3cc link-prs --all --dry-run # PRs imported sessions opened that their threads miss
@@ -160,26 +160,42 @@ ignores the file.
 
 ### Sync
 
-Continuing an imported thread in T3 normally needs no sync: T3 resumes the same Claude session from the
-directory it started in, Claude Code appends to the same transcript, and `claude --resume <session>` picks up
-T3's turns.
+An imported thread and its Claude Code session drift apart in two ways, and `t3cc sync` settles both.
 
-The exception is a thread T3 runs from another directory (`--no-worktree`, or a session whose directory was
-gone at import). Claude Code keeps one transcript per directory, so T3's turns go to a copy and the original
-stops moving. Codex keeps a single file per session, so its threads never need this. `t3cc sync` compares the two line by line:
+**Messages.** T3 shows the messages in its own database and does not read the transcript again after an import, so
+what you add with `claude --resume` never appears there. `sync` finds the last message both sides share and adds
+the text messages that follow it to the thread, after T3's own:
 
-| State          | Meaning                                                   | Action                       |
-| -------------- | --------------------------------------------------------- | ---------------------------- |
-| `same-file`    | T3 writes to the original                                 | none                         |
-| `in-sync`      | both files are identical                                  | none                         |
-| `fast-forward` | the original is a strict prefix of T3's copy              | replace the original         |
-| `behind`       | the original has more (continued in Claude Code)          | none                         |
-| `diverged`     | both sides changed                                        | replace only with `--force`  |
-| `forked`       | T3 moved the thread to another session id                 | none, prints the new id      |
+| T3's thread | Meaning                                              | Action                                   |
+| ----------- | ---------------------------------------------------- | ---------------------------------------- |
+| up to date  | it shows everything the session holds                | none                                     |
+| behind      | the session went on in Claude Code                   | add the messages                         |
+| diverged    | each side has messages the other misses              | with `--force`, add them after T3's      |
+| running     | it is behind, but T3 is working on it                | none, sync again later                   |
 
-The original is backed up to `<session>.jsonl.t3cc-<timestamp>.bak` and replaced atomically. Nothing is
-written while a `claude` process has the session open. The command exits 1 while a session stays diverged or
-blocked.
+The thread keeps its id, title and settled state, and the next message sent from T3 resumes the whole session.
+A thread carried over from T3 Code 0.0.x has no session attached until T3 runs it, and T3 would start a new one
+from the messages it shows; adding messages attaches the original. Messages missing before the last shared one are
+not looked for, nor are Codex threads compared. PRs opened meanwhile are left to `t3cc link-prs`.
+
+**Transcripts.** T3 normally resumes a session from the directory it started in, and Claude Code appends to the
+same transcript. The exception is a thread T3 runs from another directory (`--no-worktree`, or a session whose
+directory was gone at import). Claude Code keeps one transcript per directory, so T3's turns go to a copy. Codex
+keeps a single file per session, so its threads never need this. `sync` compares the two line by line:
+
+| State          | Meaning                                         | Action                      |
+| -------------- | ----------------------------------------------- | --------------------------- |
+| `same-file`    | T3 writes to the original                       | none                        |
+| `in-sync`      | both files are identical                        | none                        |
+| `fast-forward` | the original is a strict prefix of T3's copy    | replace the original        |
+| `behind`       | T3's copy is a strict prefix of the original    | replace T3's copy           |
+| `diverged`     | both sides changed                              | with `--force`, take T3's   |
+| `forked`       | T3 moved the thread to another session id       | none, prints the new id     |
+
+The replaced file is backed up to `<session>.jsonl.t3cc-<timestamp>.bak` and replaced atomically, never while a
+`claude` process has the session open. The database is backed up before the first message is added, as for an
+import, and an untested schema version needs `--allow-unknown-schema`. The command exits 1 while a session stays
+diverged, running or blocked.
 
 ## Caveats
 
