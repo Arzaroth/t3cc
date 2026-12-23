@@ -19,6 +19,7 @@ from t3cc.codex import transcript as codex_transcript
 from t3cc.pull_requests import CreatedPullRequest
 from t3cc.sessions import Sessions
 from t3cc.t3.events import ThreadEvent
+from t3cc.t3.imported import IMPORT_EVENT_PREFIX, message_events, native_thread
 from t3cc.t3.repo import (
     CLAUDE_PROVIDER,
     CODEX_PROVIDER,
@@ -29,12 +30,11 @@ from t3cc.t3.repo import (
     imported_thread_id,
     provider_thread_id,
 )
-from t3cc.transcripts import Message, Transcript
+from t3cc.transcripts import Transcript
 
 DEFAULT_MODELS = {CLAUDE_PROVIDER: claude_transcript.DEFAULT_MODEL, CODEX_PROVIDER: codex_transcript.DEFAULT_MODEL}
 SESSION_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", re.I)
 WORKTREES_PARENT = re.compile(r"^(.*)\.worktrees/")
-IMPORT_EVENT_PREFIX = "agent-session-import:v2"
 
 
 class Skip(StrEnum):
@@ -164,59 +164,6 @@ def plan_import(
     return plan
 
 
-def _message_events(thread_id: str, index: int, message: Message) -> list[ThreadEvent]:
-    suffix = f"{index:06d}"
-    message_id = f"{thread_id}:{suffix}"
-    turn_item_id = f"{IMPORT_EVENT_PREFIX}:turn-item:{thread_id}:{suffix}"
-    at = message.created_at
-    turn_item: dict = {
-        "id": turn_item_id,
-        "threadId": thread_id,
-        "runId": None,
-        "nodeId": None,
-        "providerThreadId": None,
-        "providerTurnId": None,
-        "nativeItemRef": None,
-        "parentItemId": None,
-        "ordinal": index + 1,
-        "status": "completed",
-        "title": None,
-        "startedAt": at,
-        "completedAt": at,
-        "updatedAt": at,
-    }
-    if message.role == "user":
-        turn_item |= {
-            "createdBy": "user",
-            "creationSource": "server",
-            "type": "user_message",
-            "messageId": message_id,
-            "inputIntent": "turn_start",
-            "text": message.text,
-            "attachments": [],
-        }
-    else:
-        turn_item |= {"type": "assistant_message", "messageId": message_id, "text": message.text, "streaming": False}
-    conversation_message = {
-        "createdBy": "user" if message.role == "user" else "agent",
-        "creationSource": "server",
-        "id": message_id,
-        "threadId": thread_id,
-        "runId": None,
-        "nodeId": None,
-        "role": message.role,
-        "text": message.text,
-        "attachments": [],
-        "streaming": False,
-        "createdAt": at,
-        "updatedAt": at,
-    }
-    return [
-        ThreadEvent(f"{IMPORT_EVENT_PREFIX}:message:{thread_id}:{suffix}", "message.updated", at, conversation_message),
-        ThreadEvent(turn_item_id, "turn-item.updated", at, turn_item),
-    ]
-
-
 def pull_request_link(pr: CreatedPullRequest) -> dict:
     return {
         "host": pr.host,
@@ -272,24 +219,6 @@ def write_thread(repo: T3Repository, item: PlannedImport, project: Project) -> N
         "lastVisitedAt": None,
         "deletedAt": None,
     }
-    native_thread = {
-        "id": provider_thread,
-        "driver": provider,
-        "providerInstanceId": provider,
-        "providerSessionId": None,
-        "appThreadId": thread_id,
-        "ownerNodeId": None,
-        "nativeThreadRef": {"driver": provider, "nativeId": session_id, "strength": "strong"},
-        "nativeConversationHeadRef": None,
-        "status": "idle",
-        "firstRunOrdinal": None,
-        "lastRunOrdinal": None,
-        "handoffIds": [],
-        "forkedFrom": None,
-        "pendingBackgroundTasks": [],
-        "createdAt": created_at,
-        "updatedAt": updated_at,
-    }
     events = [
         ThreadEvent(
             f"{IMPORT_EVENT_PREFIX}:thread:{thread_id}:created",
@@ -298,12 +227,12 @@ def write_thread(repo: T3Repository, item: PlannedImport, project: Project) -> N
             app_thread,
             provider_instance_id=provider,
         ),
-        *(event for index, message in enumerate(messages) for event in _message_events(thread_id, index, message)),
+        *(event for index, message in enumerate(messages) for event in message_events(thread_id, index, message)),
         ThreadEvent(
             f"{IMPORT_EVENT_PREFIX}:provider-thread:{provider_thread}",
             "provider-thread.updated",
             updated_at,
-            native_thread,
+            native_thread(thread_id, provider, session_id, created_at, updated_at),
             driver=provider,
             provider_instance_id=provider,
         ),
