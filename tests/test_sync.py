@@ -159,7 +159,6 @@ def test_sync_missing_files(world, original, t3_copy):
     ("original", "t3_copy", "force", "expected"),
     [
         ([b"a", b"b"], [b"a", b"b"], True, SyncState.IN_SYNC),
-        ([b"a", b"b"], [b"a"], True, SyncState.BEHIND),
         ([b"a", b"b"], [b"a", b"c"], False, SyncState.DIVERGED),
     ],
 )
@@ -192,6 +191,34 @@ def test_sync_replaces_the_original_after_a_backup(world, tmp_path, original, fo
     assert backup.read_bytes() == before
     assert original_path.read_bytes() == copy_path.read_bytes()
     assert sorted(p.name for p in original_path.parent.iterdir()) == [f"{SID}.jsonl", backup.name]
+
+
+def test_sync_updates_t3s_copy_after_a_backup(world, tmp_path):
+    store, thread, original_path, copy_path = setup(world, [b"a", b"b"], [b"a"])
+    result = sync_thread(store, thread, now=NOW, proc_root=fake_proc(tmp_path, {}))
+    assert (result.state, result.replaces, result.settled_transcript) == (SyncState.BEHIND, True, original_path)
+    backup = copy_path.with_name(f"{SID}.jsonl.t3cc-20260925-120000.bak")
+    assert result.backup == backup
+    assert backup.read_bytes() == b"a\n"
+    assert copy_path.read_bytes() == original_path.read_bytes() == b"a\nb\n"
+
+
+@pytest.mark.parametrize(
+    ("state", "fields", "expected"),
+    [
+        (SyncState.SAME_FILE, {}, "/o"),
+        (SyncState.IN_SYNC, {}, "/o"),
+        (SyncState.FAST_FORWARD, {"replaces": True}, "/c"),
+        (SyncState.FAST_FORWARD, {"replaces": True, "blocked_by": 3}, None),
+        (SyncState.DIVERGED, {"replaces": True}, "/c"),
+        (SyncState.DIVERGED, {}, None),
+        (SyncState.FORKED, {}, None),
+        (SyncState.MISSING, {}, None),
+    ],
+)
+def test_settled_transcript(state, fields, expected):
+    transcript = SyncResult(BASE, state, Path("/o"), Path("/c"), **fields).settled_transcript
+    assert transcript == (Path(expected) if expected else None)
 
 
 def test_sync_waits_for_a_running_session(world, tmp_path):

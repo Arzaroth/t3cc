@@ -1,8 +1,8 @@
-"""Bring an imported session's original Claude Code transcript up to date with the copy T3 Code writes to.
+"""Bring an imported session's original Claude Code transcript and the copy T3 Code writes to up to date.
 
 T3 resumes a Claude session from the thread's directory, and Claude Code keeps a transcript per directory.
 When that directory is not the one the session started in, T3's turns land in a second file with the same
-session id, and the original stops moving.
+session id, and the original stops moving. Turns added in Claude Code land in the original, and T3 misses them.
 """
 
 import datetime as dt
@@ -45,6 +45,13 @@ class SyncResult:
     @property
     def unresolved(self) -> bool:
         return self.blocked_by is not None or (self.state is SyncState.DIVERGED and not self.replaces)
+
+    @property
+    def settled_transcript(self) -> Path | None:
+        """The file that holds the whole session once this sync is done, None when it settles nothing."""
+        if self.unresolved or self.state in (SyncState.FORKED, SyncState.MISSING):
+            return None
+        return self.t3_copy if self.state in (SyncState.FAST_FORWARD, SyncState.DIVERGED) else self.original
 
 
 def compare(original: list[bytes], t3_copy: list[bytes]) -> SyncState:
@@ -122,15 +129,16 @@ def sync_thread(
     if not original.is_file() or not t3_copy.is_file():
         return result(SyncState.MISSING)
     state = compare(original.read_bytes().splitlines(), t3_copy.read_bytes().splitlines())
-    replaces = state is SyncState.FAST_FORWARD or (state is SyncState.DIVERGED and force)
+    replaces = state in (SyncState.FAST_FORWARD, SyncState.BEHIND) or (state is SyncState.DIVERGED and force)
     if not replaces or dry_run:
         return result(state, replaces=replaces)
     pid = session_pid(session_id, store.sessions_dir, proc_root)
     if pid:
         return result(state, replaces=True, blocked_by=pid)
-    backup = backup_path(original, now)
-    shutil.copy2(original, backup)
-    staging = original.with_name(f"{original.name}.t3cc-tmp")
-    shutil.copy2(t3_copy, staging)
-    os.replace(staging, original)
+    source, target = (original, t3_copy) if state is SyncState.BEHIND else (t3_copy, original)
+    backup = backup_path(target, now)
+    shutil.copy2(target, backup)
+    staging = target.with_name(f"{target.name}.t3cc-tmp")
+    shutil.copy2(source, staging)
+    os.replace(staging, target)
     return result(state, replaces=True, backup=backup)

@@ -200,19 +200,20 @@ def test_sync_requires_targets(world, capsys):
 
 def test_sync_fast_forwards_the_original(world):
     original = imported_session(world, ["a"], ["a", "b"])
-    assert run(world, "sync", "--all", "--dry-run") == (0, f"{SID}  would fast-forward\n")
+    assert run(world, "sync", "--all", "--dry-run") == (0, f"{SID}  would fast-forward; T3 shows all of it\n")
     assert original.read_text() == "a\n"
     code, out = run(world, "sync", SID[:8])
     assert code == 0 and f"{SID}  fast-forward done, backup: {SID}.jsonl.t3cc-" in out
     assert original.read_text() == "a\nb\n"
-    assert run(world, "sync", "--all") == (0, f"{SID}  in sync\n")
+    assert run(world, "sync", "--all") == (0, f"{SID}  transcripts in sync; T3 shows all of it\n")
 
 
 def test_sync_diverged_needs_force(world):
     original = imported_session(world, ["a", "x"], ["a", "b"])
     code, out = run(world, "sync", "--all")
     assert code == 1 and "diverged: both sides changed" in out
-    assert run(world, "sync", "--all", "--force", "--dry-run") == (0, f"{SID}  would overwrite diverged original\n")
+    expected = f"{SID}  would overwrite diverged original; T3 shows all of it\n"
+    assert run(world, "sync", "--all", "--force", "--dry-run") == (0, expected)
     assert original.read_text() == "a\nx\n"
     code, out = run(world, "sync", "--all", "--force")
     assert code == 0 and "overwrite diverged original done" in out
@@ -237,10 +238,10 @@ THREAD = Thread(
 @pytest.mark.parametrize(
     ("state", "extra", "expected"),
     [
-        (SyncState.SAME_FILE, {}, "in sync: T3 writes to the original transcript"),
+        (SyncState.SAME_FILE, {}, "same transcript"),
         (SyncState.FORKED, {}, f"T3 moved to another session, resume it with: claude --resume {OTHER}"),
         (SyncState.MISSING, {}, "missing transcript: /nope/original.jsonl, /nope/copy.jsonl"),
-        (SyncState.BEHIND, {}, "original is ahead of T3's copy (continued in Claude Code), left alone"),
+        (SyncState.BEHIND, {"replaces": True}, "would update T3's copy"),
         (
             SyncState.FAST_FORWARD,
             {"replaces": True, "blocked_by": 7},

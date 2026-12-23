@@ -10,6 +10,7 @@ from t3cc.t3.events import EventWriter, ThreadEvent, new_id
 
 CLAUDE_PROVIDER = "claudeAgent"
 CODEX_PROVIDER = "codex"
+FINISHED_RUNS = ("completed", "cancelled", "failed", "interrupted", "rolled_back")
 
 
 @dataclass(frozen=True)
@@ -222,12 +223,40 @@ class T3Repository:
             )
         return threads
 
-    def thread_messages(self, thread_id: str) -> list[ThreadMessage]:
-        pending_legacy = self.con.execute(
+    def legacy_import_pending(self, thread_id: str) -> bool:
+        """Whether T3 has yet to move this thread's messages over from its 0.0.x tables."""
+        row = self.con.execute(
             "SELECT 1 FROM orchestration_v2_legacy_imports WHERE thread_id = ? AND transcript_imported_at IS NULL",
             (thread_id,),
         ).fetchone()
-        if pending_legacy:
+        return row is not None
+
+    def has_unfinished_run(self, thread_id: str) -> bool:
+        row = self.con.execute(
+            f"""SELECT 1 FROM orchestration_v2_projection_runs
+                WHERE thread_id = ? AND status NOT IN ({", ".join("?" * len(FINISHED_RUNS))}) LIMIT 1""",
+            (thread_id, *FINISHED_RUNS),
+        ).fetchone()
+        return row is not None
+
+    def last_ordinal(self, thread_id: str) -> int:
+        return self.con.execute(
+            "SELECT COALESCE(MAX(ordinal), 0) FROM orchestration_v2_turn_item_positions WHERE thread_id = ?",
+            (thread_id,),
+        ).fetchone()[0]
+
+    def active_provider_thread(self, thread_id: str) -> dict:
+        row = self.con.execute(
+            """SELECT pt.payload_json FROM orchestration_v2_projection_threads t
+               JOIN orchestration_v2_projection_provider_threads pt
+                 ON pt.provider_thread_id = t.active_provider_thread_id
+               WHERE t.thread_id = ?""",
+            (thread_id,),
+        ).fetchone()
+        return _json(row[0]) if row else {}
+
+    def thread_messages(self, thread_id: str) -> list[ThreadMessage]:
+        if self.legacy_import_pending(thread_id):
             rows = self.con.execute(
                 """SELECT role, text, attachments_json, created_at FROM projection_thread_messages
                    WHERE thread_id = ? AND role IN ('user', 'assistant')

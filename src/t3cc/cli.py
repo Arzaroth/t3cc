@@ -10,10 +10,11 @@ from typing import TextIO
 
 from resumove.errors import MoveError
 
-from t3cc import __version__, capabilities, exporter, importer, sync, timeutil
+from t3cc import __version__, capabilities, exporter, history, importer, sync, timeutil
 from t3cc.claude.store import ClaudeStore
 from t3cc.errors import T3ccError
 from t3cc.exporter import ExportKind
+from t3cc.history import HistoryState
 from t3cc.paths import Paths
 from t3cc.remote import links
 from t3cc.send import hooks, receive, sender
@@ -150,14 +151,29 @@ def cmd_export(args: argparse.Namespace, paths: Paths, out: TextIO) -> int:
 def cmd_sync(args: argparse.Namespace, paths: Paths, out: TextIO) -> int:
     if not args.threads and not args.all:
         raise T3ccError("give imported thread or session ids, or --all")
-    store = ClaudeStore(paths.claude_projects)
-    with closing(db.connect(paths, write=False)) as con:
-        threads = sync.select_imported(T3Repository(con).threads(), args.threads)
-    unresolved = False
-    for thread in threads:
-        result = sync.sync_thread(store, thread, force=args.force, dry_run=args.dry_run)
-        unresolved |= result.unresolved
-        print(f"{thread.resume_session_id}  {_sync_message(result)}", file=out)
+    sessions = Sessions(paths)
+    unresolved = backed_up = False
+    with closing(db.connect(paths, write=not args.dry_run, allow_unknown_schema=args.allow_unknown_schema)) as con:
+        repo = T3Repository(con)
+        for thread in sync.select_imported(repo.threads(), args.threads):
+            result = sync.sync_thread(sessions.claude, thread, force=args.force, dry_run=args.dry_run)
+            unresolved |= result.unresolved
+            line = f"{thread.resume_session_id}  {_sync_message(result)}"
+            transcript = result.settled_transcript
+            if transcript and thread.provider == CODEX_PROVIDER:
+                line += "; messages are not compared for Codex"
+            elif transcript:
+                messages = sessions.parse(transcript).messages
+                found = history.check(repo, thread, messages, force=args.force)
+                if found.adds and not args.dry_run:
+                    if not backed_up:
+                        _warn_if_running(paths, out)
+                        print(f"backup: {db.backup(con, paths.t3_db)}", file=out)
+                        backed_up = True
+                    found = history.catch_up(repo, thread, transcript.stem, messages, force=args.force)
+                unresolved |= found.unresolved
+                line += _history_message(found, args.dry_run)
+            print(line, file=out)
     return 1 if unresolved else 0
 
 
@@ -267,27 +283,45 @@ def _resume_command(thread: Thread) -> str:
     return f"{command} {thread.resume_session_id}"
 
 
+SYNC_ACTIONS = {
+    SyncState.FAST_FORWARD: "fast-forward",
+    SyncState.BEHIND: "update T3's copy",
+    SyncState.DIVERGED: "overwrite diverged original",
+}
+
+
 def _sync_message(result: sync.SyncResult) -> str:
     state = result.state
     if state is SyncState.SAME_FILE:
-        return "in sync: T3 writes to the original transcript"
+        return "same transcript"
     if state is SyncState.IN_SYNC:
-        return "in sync"
+        return "transcripts in sync"
     if state is SyncState.FORKED:
         return f"T3 moved to another session, resume it with: {_resume_command(result.thread)}"
     if state is SyncState.MISSING:
         missing = [str(p) for p in dict.fromkeys((result.original, result.t3_copy)) if not p.is_file()]
         return f"missing transcript: {', '.join(missing)}"
-    if state is SyncState.BEHIND:
-        return "original is ahead of T3's copy (continued in Claude Code), left alone"
     if state is SyncState.DIVERGED and not result.replaces:
         return "diverged: both sides changed. --force takes T3's version (the original is backed up)"
-    action = "fast-forward" if state is SyncState.FAST_FORWARD else "overwrite diverged original"
+    action = SYNC_ACTIONS[state]
     if result.blocked_by:
         return f"{action} blocked: claude (pid {result.blocked_by}) has the session open"
     if result.backup:
         return f"{action} done, backup: {result.backup.name}"
     return f"would {action}"
+
+
+def _history_message(found: history.History, dry_run: bool) -> str:
+    count = f"{len(found.missing)} message{'' if len(found.missing) == 1 else 's'}"
+    if found.adds:
+        return f"; {'would add' if dry_run else 'added'} {count} to T3"
+    if found.state is HistoryState.DIVERGED:
+        return f"; T3's thread diverged: {count} from Claude Code and others only in T3. --force adds them after T3's"
+    if found.state is HistoryState.RUNNING:
+        return f"; T3 misses {count}, but the thread is running there: sync again once it is done"
+    if found.state is HistoryState.PENDING:
+        return "; T3 has not migrated this thread yet: open it in T3 first"
+    return "; T3 shows all of it"
 
 
 def _export_line(thread: Thread, result: exporter.ExportResult | None, dry_run: bool) -> str:
@@ -347,10 +381,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-n", "--dry-run", action="store_true")
     p.set_defaults(func=cmd_export)
 
-    p = sub.add_parser("sync", help="update imported sessions' original transcripts with what T3 added")
+    p = sub.add_parser("sync", help="bring imported threads and their sessions up to date with each other")
     p.add_argument("threads", nargs="*", help="imported thread ids, session ids or prefixes")
     p.add_argument("--all", action="store_true", help="every imported thread")
-    p.add_argument("--force", action="store_true", help="overwrite a diverged original (it is backed up first)")
+    p.add_argument("--force", action="store_true", help="settle diverged threads, after a backup")
+    p.add_argument("--allow-unknown-schema", action="store_true", help="write into an untested T3 schema version")
     p.add_argument("-n", "--dry-run", action="store_true")
     p.set_defaults(func=cmd_sync)
 

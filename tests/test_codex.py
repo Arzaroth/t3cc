@@ -164,7 +164,7 @@ def test_sync_has_nothing_to_copy(world):
     store = ClaudeStore(world.paths.claude_projects)
     [thread] = repo.threads()
     assert sync.sync_thread(store, thread).state is SyncState.SAME_FILE
-    assert "in sync" in run(world, "sync", "--all")[1]
+    assert "same transcript; messages are not compared for Codex" in run(world, "sync", "--all")[1]
     path.unlink()
     assert sync.sync_thread(store, thread).state is SyncState.MISSING
     assert run(world, "sync", "--all")[1].count(str(path)) == 1
