@@ -233,3 +233,18 @@ def test_receive_refuses_malformed_t3cc_fields(setup):
     path.write_bytes(archive.build(setup.source(setup.local), bad, {}))
     with pytest.raises(T3ccError, match="t3cc fields are malformed"):
         setup.receive(path)
+
+
+def test_receive_announces_the_thread_to_open_windows(setup, live_t3):
+    received = setup.receive(setup.archive(setup.local))
+    assert received.warnings == []
+    assert [command["threadId"] for command in live_t3.announced] == [received.thread_id]
+
+
+def test_receive_warns_when_open_windows_stay_behind(setup, live_t3):
+    del live_t3.handlers["orchestration.dispatchCommand"]
+    received = setup.receive(setup.archive(setup.local))
+    assert setup.threads() == {SID}
+    assert received.warnings == [
+        "open T3 Code windows there may not show the thread: no method orchestration.dispatchCommand"
+    ]

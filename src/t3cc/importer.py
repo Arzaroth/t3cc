@@ -287,3 +287,7 @@ def apply_import(
             write_thread(repo, item, project)
         results.append(ImportResult(item, project, copied))
     return results
+
+
+def created_projects(results: list[ImportResult]) -> set[str]:
+    return {result.project.id for result in results if isinstance(result.item.project, NewProject)}

@@ -3,14 +3,14 @@ import datetime as dt
 import json
 import os
 import sys
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from contextlib import closing
 from pathlib import Path
 from typing import TextIO
 
 from resumove.errors import MoveError
 
-from t3cc import __version__, capabilities, exporter, history, importer, sync, timeutil
+from t3cc import __version__, capabilities, exporter, history, importer, refresh, sync, timeutil
 from t3cc.claude.store import ClaudeStore
 from t3cc.errors import T3ccError
 from t3cc.exporter import ExportKind
@@ -24,11 +24,23 @@ from t3cc.t3 import db
 from t3cc.t3.repo import CODEX_PROVIDER, T3Repository, Thread
 
 
-def _warn_if_running(paths: Paths, out: TextIO) -> bool:
+def _warn_if_running(paths: Paths, out: TextIO) -> None:
     pid = db.running_server_pid(paths.t3_runtime)
     if pid:
         print(f"T3 Code is running (server pid {pid}): windows already open show the changes after a reload", file=out)
-    return pid is not None
+
+
+def _refresh_windows(
+    repo: T3Repository, paths: Paths, out: TextIO, thread_ids: list[str], project_ids: Iterable[str] = ()
+) -> bool:
+    try:
+        running = refresh.open_windows(repo, paths, thread_ids, project_ids)
+    except T3ccError as error:
+        print(f"T3 Code is running, but its open windows may not show the changes: {error}", file=out)
+        return True
+    if running:
+        print("T3 Code is running: its open windows show the changes", file=out)
+    return running
 
 
 def _summary(counts: dict[str, int]) -> str:
@@ -106,11 +118,14 @@ def cmd_import(args: argparse.Namespace, paths: Paths, out: TextIO) -> int:
                 print(f"would import {_describe(item)}", file=out)
             print(_summary(plan.counts()), file=out)
             return 0
-        running = _warn_if_running(paths, out)
         print(f"backup: {db.backup(con, paths.t3_db)}", file=out)
-        for result in importer.apply_import(repo, sessions.claude, plan):
+        results = importer.apply_import(repo, sessions.claude, plan)
+        for result in results:
             copied = f" (transcript copied to {result.copied_to.parent.name})" if result.copied_to else ""
             print(f"imported {_describe(result.item)}{copied}", file=out)
+        running = _refresh_windows(
+            repo, paths, out, [r.item.thread_id for r in results], importer.created_projects(results)
+        )
     print(_summary(plan.counts()), file=out)
     if not running:
         print("Start T3 Code: it picks the new threads up on startup.", file=out)
@@ -187,12 +202,12 @@ def cmd_link_prs(args: argparse.Namespace, paths: Paths, out: TextIO) -> int:
         planned = [(t, importer.missing_pull_requests(repo, t, Sessions(paths))) for t in selected if t not in gone]
         planned = [(thread, prs) for thread, prs in planned if prs]
         if planned and not args.dry_run:
-            _warn_if_running(paths, out)
             print(f"backup: {db.backup(con, paths.t3_db)}", file=out)
             now = timeutil.now_iso()
             for thread, prs in planned:
                 with con:
                     repo.link_pull_requests(thread.id, [importer.pull_request_link(pr) for pr in prs], now)
+            _refresh_windows(repo, paths, out, [thread.id for thread, _ in planned])
         verb = "would link" if args.dry_run else "linked"
         for thread, prs in planned:
             print(f"{thread.resume_session_id}  {verb} {', '.join(pr.url for pr in prs)}", file=out)

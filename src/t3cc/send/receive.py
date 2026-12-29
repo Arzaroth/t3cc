@@ -11,7 +11,7 @@ from resumove.checkout import Which
 from resumove.gitstate import GitState, normalize_origin, origin_url, remote_urls
 from resumove.receiver import codex_session, place, place_codex, refuse_existing_codex
 
-from t3cc import importer
+from t3cc import importer, refresh
 from t3cc.errors import T3ccError
 from t3cc.paths import Paths
 from t3cc.send import hooks
@@ -122,7 +122,11 @@ def receive(archive_path: Path, paths: Paths, which: Which = shutil.which) -> Re
             except BaseException:
                 _discard(manifest, placed, paths)
                 raise
-        warnings = []
+            warnings = []
+            try:
+                refresh.open_windows(repo, paths, [result.item.thread_id], importer.created_projects([result]))
+            except T3ccError as error:
+                warnings.append(f"open T3 Code windows there may not show the thread: {error}")
         failure = hooks.run(extras.hooks.get("post-import"), str(cwd), variables)
         if failure:
             warnings.append(f"post-import hook {failure}")
