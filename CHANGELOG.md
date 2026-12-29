@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Threads imported or received while T3 Code runs, and PRs linked by `link-prs`,
+  show in its open windows at once. They could stay missing from the sidebar,
+  even after a restart of the app.
+
 ## [0.8.0] - 2026-12-23
 
 ### Added

@@ -73,10 +73,9 @@ t3cc send 2d59f854 --env sunkeeper
   settles once its PRs merge or close. T3 only settles it after it has read the PRs' state, so a thread whose
   PRs it cannot reach (deleted repository, host without credentials) stays active until settled by hand. Any
   other thread is imported settled, as T3's own importer does.
-- T3 Code can stay open. t3cc writes its database directly, one short transaction per thread, and T3 lists the
-  new threads at once; a window already open shows them after a reload, which t3cc reminds you of when it sees
-  the server running. Each import first writes a backup next to the database
-  (`statev2.sqlite.t3cc-<timestamp>.bak`).
+- T3 Code can stay open. t3cc writes its database directly, one short transaction per thread, then has the
+  running T3 announce the new threads, so open windows list them at once. t3cc says so when T3 refuses. Each
+  import first writes a backup next to the database (`statev2.sqlite.t3cc-<timestamp>.bak`).
 - Writing is refused on a T3 schema version t3cc was not checked against (`--allow-unknown-schema` overrides).
 
 ### Export
