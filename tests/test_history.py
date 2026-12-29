@@ -5,6 +5,7 @@ import pytest
 from conftest import assistant, user
 from t3cc import history
 from t3cc.history import HistoryState
+from t3cc.t3 import db
 from t3cc.t3.repo import T3Repository, ThreadMessage
 from t3cc.transcripts import Message
 from test_cli import run
@@ -104,6 +105,13 @@ def test_sync_adds_what_claude_code_added(imported):
     assert [o for (o,) in ordinals] == [1, 2, 3, 4]
     thread = payload(imported, "threads")
     assert (thread["updatedAt"], thread["settledOverride"]) == ("2026-09-02T10:00:01.000Z", "settled")
+
+
+def test_sync_while_t3_runs(imported, monkeypatch):
+    monkeypatch.setattr(db, "running_server_pid", lambda runtime: 42)
+    continue_in_claude(imported)
+    code, out = run(imported, "sync", SID)
+    assert code == 0 and "server pid 42): windows already open show the changes after a reload" in out
 
 
 def test_sync_places_messages_after_t3s_own_runs(imported):

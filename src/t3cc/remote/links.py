@@ -7,6 +7,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 
@@ -18,6 +19,7 @@ from t3cc.remote.shell import RemoteShell
 CLIENT_LABEL = "t3cc"
 TERMINAL_SCOPES = ("terminal:read", "terminal:operate")
 LOCAL_SCOPES = ("access:read", "access:write", *TERMINAL_SCOPES)
+ORCHESTRATION_SCOPES = ("orchestration:operate",)
 LOCAL_TTL = "5m"
 HTTP_TIMEOUT = 20.0
 REVOKE_TIMEOUT = 15.0
@@ -61,6 +63,27 @@ class LocalT3:
             raise T3ccError(f"{env.label}: {UNSUPPORTED.get(reason, f'T3 Code answered {reason}')}")
         return Grant(env.label, tuple(answer["urls"]), answer["credential"])
 
+    def announce_project(self, project_id: str) -> None:
+        self._conn.call(
+            "projects.mutate", {"type": "project.update", "commandId": _command_id(), "projectId": project_id}
+        )
+
+    def announce_thread(self, thread_id: str, *, auto_settle: bool) -> None:
+        """Set `auto_settle` to the value the thread has: T3 then publishes it with nothing changed, dates included."""
+        self._conn.call(
+            "orchestration.dispatchCommand",
+            {
+                "type": "thread.auto-settle.set",
+                "commandId": _command_id(),
+                "threadId": thread_id,
+                "enabled": auto_settle,
+            },
+        )
+
+
+def _command_id() -> str:
+    return f"t3cc:{uuid.uuid4()}"
+
 
 def _t3(command: str, paths: Paths, *args: str) -> str:
     try:
@@ -75,7 +98,7 @@ def _t3(command: str, paths: Paths, *args: str) -> str:
 
 
 @contextlib.contextmanager
-def local(paths: Paths) -> Iterator[LocalT3]:
+def local(paths: Paths, scopes: tuple[str, ...] = LOCAL_SCOPES) -> Iterator[LocalT3]:
     """The T3 Code running here, through a session of its own that ends with the block."""
     try:
         runtime = json.loads(paths.t3_runtime.read_text())
@@ -88,9 +111,21 @@ def local(paths: Paths) -> Iterator[LocalT3]:
     command = str(bundled) if bundled.is_file() else shutil.which("t3")
     if command is None:
         raise T3ccError("the `t3` command was not found")
-    scopes = [arg for scope in LOCAL_SCOPES for arg in ("--scope", scope)]
+    scope_args = [arg for scope in scopes for arg in ("--scope", scope)]
     session = json.loads(
-        _t3(command, paths, "auth", "session", "issue", *scopes, "--ttl", LOCAL_TTL, "--label", CLIENT_LABEL, "--json")
+        _t3(
+            command,
+            paths,
+            "auth",
+            "session",
+            "issue",
+            *scope_args,
+            "--ttl",
+            LOCAL_TTL,
+            "--label",
+            CLIENT_LABEL,
+            "--json",
+        )
     )
     try:
         with Connection.open(Endpoint("the local T3 Code", origin, session["token"])) as conn:

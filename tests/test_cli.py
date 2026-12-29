@@ -82,13 +82,41 @@ def test_import_single_sessions(world):
     assert f"skip {SID}: exists" in run(world, "import", SID)[1]
 
 
-def test_import_while_t3_runs(world, monkeypatch):
+def announced_thread(thread_id, enabled=True):
+    return {"type": "thread.auto-settle.set", "threadId": thread_id, "enabled": enabled}
+
+
+def test_import_while_t3_runs(world, live_t3):
     world.project("/r")
     world.transcript("/r", [user("hello")], SID)
-    monkeypatch.setattr(cli.db, "running_server_pid", lambda runtime: 42)
     code, out = run(world, "import", SID)
     assert code == 0 and f"imported {SID}" in out
-    assert "server pid 42): windows already open show the changes after a reload" in out
+    assert "T3 Code is running: its open windows show the changes" in out
+    assert "Start T3 Code" not in out
+    assert live_t3.announced == [announced_thread(f"import:claudeAgent:{SID}")]
+    issue, revoke = live_t3.commands()
+    assert "--scope orchestration:operate --ttl" in issue and "revoke local-1" in revoke
+
+
+def test_import_announces_a_new_project_before_its_threads(world, live_t3):
+    world.transcript("/new", [user("a")], SID)
+    world.transcript("/new", [user("b")], OTHER)
+    assert run(world, "import", SID, OTHER, "--create-project")[0] == 0
+    [(project,)] = world.db().execute("SELECT project_id FROM projection_projects").fetchall()
+    assert live_t3.announced == [
+        {"type": "project.update", "projectId": project},
+        announced_thread(f"import:claudeAgent:{SID}"),
+        announced_thread(f"import:claudeAgent:{OTHER}"),
+    ]
+
+
+def test_import_survives_a_t3_that_refuses_the_refresh(world, live_t3):
+    del live_t3.handlers["orchestration.dispatchCommand"]
+    world.project("/r")
+    world.transcript("/r", [user("hello")], SID)
+    code, out = run(world, "import", SID)
+    assert code == 0 and f"imported {SID}" in out and "import: 1" in out
+    assert "its open windows may not show the changes: no method orchestration.dispatchCommand" in out
     assert "Start T3 Code" not in out
 
 
@@ -265,7 +293,7 @@ def test_sync_reports_blocked_sessions_as_unresolved(world, monkeypatch):
     assert run(world, "sync", "--all") == (1, f"{SID}  fast-forward blocked: claude (pid 9) has the session open\n")
 
 
-def test_link_prs(world, monkeypatch):
+def test_link_prs(world, live_t3):
     project = world.project("/r")
     source = world.transcript("/r", [user("q"), *bash("a", "glab mr create", f"{MR}/5")], SID)
     world.thread(
@@ -279,9 +307,15 @@ def test_link_prs(world, monkeypatch):
     code, out = run(world, "link-prs", "--all", "--dry-run")
     assert code == 0 and f"{SID}  would link {MR}/5" in out and "1 threads" in out
     assert not list(world.paths.t3_db.parent.glob("*.bak"))
-    monkeypatch.setattr(cli.db, "running_server_pid", lambda runtime: 42)
+    assert live_t3.announced == []
+    with world.db() as con:
+        con.execute(
+            "UPDATE orchestration_v2_projection_threads SET payload_json = json_set(payload_json,"
+            " '$.autoSettleDisabledAt', '2026-09-01T00:00:00.000Z')"
+        )
     code, out = run(world, "link-prs", SID)
-    assert code == 0 and f"{SID}  linked {MR}/5" in out and "backup: " in out and "server pid 42" in out
+    assert code == 0 and f"{SID}  linked {MR}/5" in out and "backup: " in out and "open windows show" in out
+    assert live_t3.announced == [announced_thread("imported", enabled=False)]
     assert len(list(world.paths.t3_db.parent.glob("*.bak"))) == 1
     code, out = run(world, "link-prs", "--all")
     assert code == 0 and out == "0 threads with new pull requests\n"

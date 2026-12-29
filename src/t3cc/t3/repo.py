@@ -284,6 +284,9 @@ class T3Repository:
             messages.append(ThreadMessage(r["role"], str(payload.get("text") or ""), names, r["created_at"]))
         return messages
 
+    def auto_settles(self, thread_id: str) -> bool:
+        return self._thread_payload(thread_id).get("autoSettleDisabledAt") is None
+
     def pull_request_keys(self, thread_id: str) -> set[str]:
         """Keys of the PRs the thread links now or that t3cc ever linked to it, so an unlinked PR stays unlinked."""
         linked_by_t3cc = self.con.execute(

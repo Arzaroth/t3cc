@@ -5,8 +5,10 @@ from pathlib import Path
 
 import pytest
 
+from fake_t3 import FakeT3
 from t3cc.claude.store import ClaudeStore
 from t3cc.paths import Paths
+from t3cc.t3 import db
 
 FIXTURES = Path(__file__).parent / "fixtures"
 SCHEMAS = {
@@ -204,3 +206,11 @@ def world(request, tmp_path):
     world = World(tmp_path, request.param)
     yield world
     world.close()
+
+
+@pytest.fixture
+def live_t3(world, monkeypatch):
+    with FakeT3() as fake:
+        fake.link(world.paths.t3_home, monkeypatch)
+        monkeypatch.setattr(db, "running_server_pid", lambda runtime: 42)
+        yield fake

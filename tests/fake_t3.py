@@ -145,6 +145,9 @@ class FakeT3:
         self.log: Path | None = None
         self.handlers["peerLinks.list"] = lambda call: call.succeed({"links": self.links})
         self.handlers["peerLinks.pairClient"] = self._pair_client
+        self.announced: list[dict] = []
+        self.handlers["orchestration.dispatchCommand"] = self._announce
+        self.handlers["projects.mutate"] = self._announce
         self._server = serve(self._handle, "127.0.0.1", 0, process_request=self._authorize)
         self.port = self._server.socket.getsockname()[1]
         self._websocket = self._server.handler
@@ -218,6 +221,10 @@ class FakeT3:
     @property
     def url(self) -> str:
         return f"http://127.0.0.1:{self.port}"
+
+    def _announce(self, call: Call) -> None:
+        self.announced.append({k: v for k, v in call.payload.items() if k != "commandId"})
+        call.succeed({"sequence": len(self.announced)})
 
     def _pair_client(self, call: Call) -> None:
         assert call.payload == {"environmentId": "env-1"}
